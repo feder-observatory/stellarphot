@@ -108,9 +108,9 @@ _SCATTER_NEIGHBOURS = 9
 # ordinary for the night cannot be told.
 _MIN_SCATTER_STARS = 8
 
-# Largest fraction of the fit stars' weighted spread in instrumental color,
-# or in magnitude when the relation has a magnitude term -- what is left
-# after the other terms -- that the correction for their noise may be. Past
+# Largest fraction of the fit stars' weighted spread in instrumental color --
+# what is left after the other terms -- or, with a magnitude term, in any
+# mix of color and magnitude, that the correction for their noise may be. Past
 # this the coefficient rests on the small difference of two noisy sums and
 # swings wildly from night to night; the night gets no relation instead.
 _MAX_NOISE_FRACTION = 0.5
@@ -1463,7 +1463,8 @@ def _fit_color_relation(
         Color the relation gives for every star, whether or not it was
         fit. `None` if no relation could be fit: too few stars, stars
         whose colors or magnitudes do not differ enough to define one, or
-        stars whose colors differ by too little next to their noise.
+        stars whose colors, or magnitudes, differ by too little next to
+        their noise.
 
     error : `numpy.ndarray` or None
         Uncertainty of each estimate.
@@ -1502,18 +1503,23 @@ def _fit_color_relation(
     is large when the first band is much the noisier and the stars span
     little in magnitude.
 
-    Each corrected coefficient rests on the weighted spread of its
-    regressor that the other terms leave: its term of the normal equations
-    less what the other terms explain of it. When the noise subtracted from
-    that term is more than `_MAX_NOISE_FRACTION` of that spread -- the
-    colors, or with a magnitude term the magnitudes, differ by little more
-    than their noise -- the coefficient is the small difference of two
-    noisy sums and can be wildly wrong, so no relation is returned. The
-    spread is taken before any correction, and each term's own noise is
-    compared with it: measuring instead how much the corrections reduce
-    the spread misses noise that another noisy term, sharing it, already
-    seemed to explain. The corrected normal equations must also still be
-    positive definite and not nearly singular, or no relation is returned.
+    The slope rests on the weighted spread in color that the other terms
+    leave: the color term of the normal equations less what the other
+    terms explain of it. When the noise subtracted from that term is more
+    than `_MAX_NOISE_FRACTION` of that spread -- the colors differ by
+    little more than their noise -- the slope is the small difference of
+    two noisy sums and can be wildly wrong, so no relation is returned.
+    With a magnitude term the same limit applies in every direction: no
+    relation is returned if, for any combination of the instrumental color
+    and ``mag``, the noise subtracted is more than `_MAX_NOISE_FRACTION`
+    of the weighted spread of that combination that the constant leaves.
+    That is the largest eigenvalue of the noise matrix relative to the
+    uncorrected normal matrix. It catches magnitudes that differ by
+    little more than the first band's noise, and the noise the two terms
+    share swamping a mix of them even when neither alone is swamped. Both
+    spreads are taken before any correction. The corrected normal
+    equations must also still be positive definite and not nearly
+    singular, or no relation is returned.
 
     The uncertainty has two parts, added in quadrature. The first is the
     star's own measurement error: the estimate goes as ``p`` times the
@@ -1548,15 +1554,14 @@ def _fit_color_relation(
         fit &= np.isfinite(mag_noise_variance)
     weights = 1 / np.maximum(weight_error, _MIN_FIT_SIGMA)
 
-    # The columns whose noise is corrected for: the color and any magnitude.
-    noisy = range(1, n_terms)
+    # The columns other than the color.
+    others = [0, *range(2, n_terms)]
 
-    def unexplained(matrix, column):
-        # The weighted spread in one column that the others do not explain.
-        others = [number for number in range(n_terms) if number != column]
-        return matrix[column, column] - matrix[column, others] @ np.linalg.solve(
-            matrix[np.ix_(others, others)], matrix[others, column]
-        )
+    def worst_noise_fraction(noise, matrix):
+        # The largest fraction of the spread in any direction that is noise.
+        lower = np.linalg.cholesky(matrix)
+        whitened = np.linalg.solve(lower, np.linalg.solve(lower, noise).T)
+        return np.linalg.eigvalsh(whitened).max()
 
     # Each pass either drops at least one star or ends the loop, so this
     # cannot run for longer than there are stars.
@@ -1579,11 +1584,13 @@ def _fit_color_relation(
         corrected = normal - noise
 
         try:
-            swamped = any(
-                noise[column, column]
-                > _MAX_NOISE_FRACTION * unexplained(normal, column)
-                for column in noisy
+            # The weighted spread in color that the other columns leave.
+            spread = normal[1, 1] - normal[1, others] @ np.linalg.solve(
+                normal[np.ix_(others, others)], normal[others, 1]
             )
+            swamped = noise[1, 1] > _MAX_NOISE_FRACTION * spread
+            if magnitude_term:
+                swamped |= worst_noise_fraction(noise, normal) > _MAX_NOISE_FRACTION
         except LinAlgError:
             return None, None
         if swamped:
@@ -1720,8 +1727,8 @@ def estimate_catalog_colors(
         They are also NaN for a night on which too few stars had both an
         instrumental and a catalog color to relate the two, or those stars
         were too alike in color to define the relation, or the noise in
-        their instrumental colors was too large next to their spread in
-        color.
+        their instrumental colors, or with a magnitude term in their
+        magnitudes, was too large next to how much those differ.
 
         ``result.meta["color_est_bands"]`` records, for each passband that
         got an estimate, the color the estimate is, as a string such as
@@ -2016,7 +2023,8 @@ def estimate_catalog_colors(
                     f"for night {night}: too few stars have both an "
                     "instrumental and a catalog color, or the ones that do "
                     "are too alike, or too noisy for how much their colors "
-                    "differ, to define a relation between the two."
+                    "or magnitudes differ, to define a relation between the "
+                    "two."
                 )
                 continue
 

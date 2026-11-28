@@ -5822,6 +5822,38 @@ def test_fit_color_relation_refuses_when_noise_swamps_the_magnitudes(color_sprea
     assert n_refused == 100
 
 
+def test_fit_color_relation_refuses_when_noise_swamps_a_mix_of_the_terms():
+    # Colors and magnitudes, about their means and medians, whose weighted
+    # spreads are both 1 and which are uncorrelated. The noise is 0.499 of
+    # the color's spread and 0.498 of the magnitude's -- each under the
+    # limit of a half -- but the two share the first band's noise, so along
+    # their difference it is 0.997 of the spread, and what is left there
+    # gives a slope that rests on almost nothing.
+    n_stars = 40
+    color_inst = np.linspace(-1.0, 1.0, n_stars)
+    color_inst /= np.sqrt(np.sum(color_inst**2))
+    # Alternately +1 and -1, the same for colors equally far either side
+    # of zero: a mean and median of zero, and uncorrelated with color.
+    half = np.where(np.arange(n_stars // 2) % 2 == 0, 1.0, -1.0)
+    mag = 12.0 + np.concatenate([half, half[::-1]]) / np.sqrt(n_stars)
+    ones = np.ones(n_stars)
+
+    estimate, error = magnitude_transforms._fit_color_relation(
+        color_inst,
+        ones,
+        mag,
+        0.1 + 1.2 * color_inst,
+        True,
+        weight_error=ones,
+        noise_variance=np.full(n_stars, 0.499 / n_stars),
+        mag_error=ones,
+        mag_noise_variance=np.full(n_stars, 0.498 / n_stars),
+    )
+
+    assert estimate is None
+    assert error is None
+
+
 def test_fit_color_relation_error_follows_each_bands_error():
     # With a magnitude term the estimate is k + (p + q) times the first
     # band's mean minus p times the second's, so the first band's error
