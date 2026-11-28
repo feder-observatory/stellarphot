@@ -1859,9 +1859,12 @@ def estimate_catalog_colors(
         # A plain table of just what the zero-point fits need, so that
         # nothing they write reaches the caller's table. The rows are in
         # the caller's order: grouping happens on a further copy below, and
-        # the row numbers carry the results back.
+        # the row numbers carry the results back. An image is a file on a
+        # night: a camera that starts its numbering afresh each night gives
+        # different nights' images the same file names.
         work = Table(
             {
+                "night": night_index[in_color],
                 "file": np.asarray(observed_mags["file"])[in_color],
                 "passband": passbands[in_color],
                 "ra": _to_degree_array(observed_mags["ra"])[in_color],
@@ -1870,7 +1873,7 @@ def estimate_catalog_colors(
                 "error": errors[in_color],
                 "row": np.flatnonzero(in_color),
             }
-        ).group_by("file")
+        ).group_by(["night", "file"])
 
         try:
             for band in color_bands:

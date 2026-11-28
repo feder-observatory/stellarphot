@@ -4847,6 +4847,7 @@ def _two_band_night(
     color_range=(0.2, 1.2),
     seed=_SEED,
     colors=None,
+    file_name="{band}_{night}_{image}.fit",
 ):
     """
     One night of R and I images of a field holding an uncatalogued target.
@@ -4896,6 +4897,10 @@ def _two_band_night(
     colors : array-like, optional
         Colors of the catalogued stars, in place of random ones drawn from
         ``color_range``.
+
+    file_name : str, optional
+        Format of the name of each image's file, filled in with its
+        ``band``, ``night`` and ``image`` number.
 
     Returns
     -------
@@ -4961,7 +4966,7 @@ def _two_band_night(
                 all_ra,
                 all_dec,
                 instrumental,
-                file_name=f"{band}_{night}_{image}.fit",
+                file_name=file_name.format(band=band, night=night, image=image),
                 passband=band,
                 mag_error=mag_error,
                 noise_sigma=noise_sigma,
@@ -4990,6 +4995,16 @@ def _target_rows(table, night, passband=None):
     if passband is not None:
         rows = rows & (table["passband"] == passband)
     return np.asarray(rows)
+
+
+def _target_seen_only_in(night, files):
+    """
+    The observations of a synthetic night with the target's rows dropped
+    from every image whose file is not in ``files``.
+    """
+    observed = night.observed
+    seen = np.isin(observed["file"], files)
+    return observed[~_target_rows(observed, night) | seen]
 
 
 def _assert_colors_recovered(result, night, atol=1e-6):
@@ -5033,14 +5048,42 @@ def test_estimate_catalog_colors_removes_zero_point_drift(mocker):
     # zero-pointing each image first gets its color right.
     n_images = 3
     night = _two_band_night(n_images=n_images, drift=0.2)
-    files = night.observed["file"]
-    keep = (files == f"R_60000_{n_images - 1}.fit") | (files == "I_60000_0.fit")
-    observed = night.observed[~_target_rows(night.observed, night) | keep]
+    observed = _target_seen_only_in(
+        night, [f"R_60000_{n_images - 1}.fit", "I_60000_0.fit"]
+    )
 
     result = _estimate_colors(mocker, night.catalog, observed)
 
     assert _target_rows(result, night).sum() == 2
     _assert_colors_recovered(result, night)
+
+
+def test_estimate_catalog_colors_tells_apart_nights_that_reuse_file_names(mocker):
+    # A camera that starts its file numbering afresh each night gives two
+    # nights images with the same file names. Each is still an image of its
+    # own, with its own zero point: here the zero points drift in opposite
+    # directions on the two nights, so the two images of one name have
+    # zero points up to 0.4 mag apart. The target is seen in only the last
+    # R and the first I image of each night, so one zero point fit to both
+    # images of a name would put its color off.
+    n_images = 3
+    file_name = "{band}_{image}.fit"
+    seen = [f"R_{n_images - 1}.fit", "I_0.fit"]
+    nights = [
+        _two_band_night(
+            night=night, n_images=n_images, drift=drift, file_name=file_name
+        )
+        for night, drift in ((60000, 0.2), (60001, -0.2))
+    ]
+    observed = vstack([_target_seen_only_in(night, seen) for night in nights])
+    # The two nights do share their file names.
+    on_first = observed["night"] == 60000
+    assert set(observed["file"][on_first]) == set(observed["file"][~on_first])
+
+    result = _estimate_colors(mocker, nights[0].catalog, observed)
+
+    assert _target_rows(result, nights[0]).sum() == 4
+    _assert_colors_recovered(result, nights[0])
 
 
 def test_estimate_catalog_colors_ignores_a_star_with_a_wrong_catalog_color(mocker):
@@ -5349,9 +5392,7 @@ def test_estimate_catalog_colors_error_from_one_image_is_the_quoted_one(mocker):
     night = _two_band_night(n_images=3)
     _change_target(night, "R", errors=0.01)
     _change_target(night, "I", errors=0.02)
-    files = night.observed["file"]
-    keep = (files == "R_60000_1.fit") | (files == "I_60000_2.fit")
-    observed = night.observed[~_target_rows(night.observed, night) | keep]
+    observed = _target_seen_only_in(night, ["R_60000_1.fit", "I_60000_2.fit"])
 
     result = _estimate_colors(mocker, night.catalog, observed)
 
