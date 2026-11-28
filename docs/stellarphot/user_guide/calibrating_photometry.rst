@@ -262,9 +262,13 @@ color, or when their colors are too noisy for how much they differ.
 images, or their quoted errors when larger, and the uncertainty of the fitted
 relation. It leaves out errors that are the same on every image, such as
 flat-field errors and light from neighbours; ``error_floor`` adds a value in
-quadrature for those. On the Feder camera, in one field on one night, bright
-stars (V < 15) without close neighbours needed a B-V floor of at most about
-0.008 if the catalog had a color for them, but about 0.020 if it did not --
-and those are the stars an estimate is for. Fainter stars without a catalog
-color needed 0.035 to 0.040 at V 15 to 16. The error says
+quadrature for those. No one value suits every star, so the default is zero.
+On the Feder camera, in one crowded field over three nights, bright stars
+(V < 14) without close neighbours needed a B-V floor of about 0.008 if the
+catalog had a color for them and about 0.011 if it did not. At V 14 to 15,
+stars without a catalog color -- the stars an estimate is for -- needed about
+0.030, from about 0.007 for those with the least light from neighbours to
+about 0.040 for those with the most; fainter than that no stable value could
+be measured. For a star with others in or near its sky annulus no floor makes
+the error right, and the color itself should not be trusted. The error says
 nothing about how far a supernova sits from the relation stars follow.

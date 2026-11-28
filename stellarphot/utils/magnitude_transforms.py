@@ -1738,22 +1738,28 @@ def estimate_catalog_colors(
     ``error_floor`` exists because an error computed from the images
     leaves out whatever is the same on every image: flat-field and other
     position-dependent errors, and light from neighbouring stars. For B-V
-    on the Feder Observatory camera in the field of NGC 7790, with
-    ``error_floor=0`` the reported error was about 1.5 to 2.4 times too
-    small, worst for bright stars, whose images scatter by only a few
-    mmag. The floor that made the error match the differences from an
-    independent reference, on one night, depended on the star. Bright stars
-    (V < 15) without close neighbours that the catalog had a color for
-    needed about 0.007, or less if the reference's own errors are larger
-    than it quotes. Stars like them that the catalog had no color for --
-    the stars an estimate is for -- needed about 0.020, and stars at V 15
-    to 16 about 0.035 to 0.040. Those stars have brighter neighbours within
-    about 25 arcsec, which accounts for part of the difference but not all
-    of it. No single value suits every star. The default of zero builds no
-    camera's value into the result. The error does not include any real
-    scatter of objects about the relation, so it is too small for an object
-    whose spectrum is not like a star's, such as a supernova, by an amount
-    this function cannot know.
+    on the Feder Observatory camera in the field of NGC 7790, a crowded
+    open cluster, with ``error_floor=0`` the reported error was about 1.5
+    to 2.4 times too small on one night, worst for bright stars, whose
+    images scatter by only a few mmag. Over three nights the floor that
+    made the error match the differences from an independent reference
+    depended on the star. Bright stars (V < 14) without close neighbours
+    needed about 0.008 if the catalog had a color for them and about
+    0.011 if it did not; the first is nearer 0.002 if the reference's own
+    errors are larger than it quotes. At V 14 to 15, stars the catalog
+    had a color for needed 0.002 or less, and stars it had none for --
+    the stars an estimate is for -- about 0.030: from about 0.007 for
+    those with the least light from neighbours to about 0.040 for those
+    with the most. Fainter than V 15 no stable value could be measured.
+    For a star with others in or near its sky annulus the scatter is a
+    multiple of the reported error rather than an amount added to it, so
+    no floor makes the error right and the color itself should not be
+    trusted. No single value suits every star, and nothing measured
+    supports a default other than zero, which builds no camera's or
+    field's value into the result. The error does not include any real
+    scatter of objects about the relation, so it is too small for an
+    object whose spectrum is not like a star's, such as a supernova, by an
+    amount this function cannot know.
 
     When `transform_to_catalog` propagates ``color_est_error`` into
     ``mag_cal_error`` it treats the color as independent of the star's own
