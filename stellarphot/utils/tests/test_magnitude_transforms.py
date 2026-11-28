@@ -5249,6 +5249,9 @@ def test_estimate_catalog_colors_uses_whatever_images_are_usable(
     rows = np.flatnonzero(_target_rows(night.observed, night, "R"))[:n_spoiled]
     column = {"mag": "mag_inst", "error": "mag_error"}[spoil]
     night.observed[column][rows] = np.nan
+    if spoil == "error":
+        # A magnitude with no error is not used, however wrong it is.
+        night.observed["mag_inst"][rows] -= 3
 
     result = _estimate_colors(mocker, night.catalog, night.observed)
 
@@ -5759,14 +5762,15 @@ def test_estimate_catalog_colors_weights_by_quoted_errors(mocker):
 
 def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(mocker):
     # Every comparison star is blanked in one R image, so its zero point
-    # cannot be fit. That image does not count against the target, which
-    # still has a magnitude there, so the target is judged on 4 of its 5
-    # R images even though one more of them is unusable -- and its color
-    # comes from the three left.
+    # cannot be fit. The target still has a magnitude there, a badly wrong
+    # one, and that image is left out of its mean: its color comes from
+    # the three R images left after one more of them is blanked.
     night = _two_band_night(n_images=5)
     observed = night.observed
     comparison = ~_target_rows(observed, night)
-    observed["mag_inst"][comparison & (observed["file"] == "R_60000_1.fit")] = np.nan
+    failed = observed["file"] == "R_60000_1.fit"
+    observed["mag_inst"][comparison & failed] = np.nan
+    observed["mag_inst"][_target_rows(observed, night, "R") & failed] -= 3
     target_r = np.flatnonzero(_target_rows(observed, night, "R"))
     observed["mag_inst"][target_r[3]] = np.nan
 
@@ -5779,12 +5783,13 @@ def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(mocker
 
 
 def test_estimate_catalog_colors_judges_each_night_on_its_own_images(mocker):
-    # The target loses all of its R images on the second night only, so
-    # that night alone gives it no estimate.
+    # The target's R images have a signal-to-noise ratio of about 2 on the
+    # second night only, so that night alone gives it no estimate. Every
+    # other star still gets one there.
     first = _two_band_night(night=60000, n_images=5)
     second = _two_band_night(night=60001, n_images=5)
     rows = np.flatnonzero(_target_rows(second.observed, second, "R"))
-    second.observed["mag_inst"][rows] = np.nan
+    second.observed["mag_error"][rows] = 0.5
     observed = vstack([first.observed, second.observed])
 
     result = _estimate_colors(mocker, first.catalog, observed)
@@ -5797,6 +5802,8 @@ def test_estimate_catalog_colors_judges_each_night_on_its_own_images(mocker):
     )
     assert np.isnan(result["color_est"][on_second]).all()
     assert np.isnan(result["color_est_error"][on_second]).all()
+    others_on_second = ~is_target & np.asarray(result["night"] == 60001)
+    assert np.isfinite(result["color_est"][others_on_second]).all()
 
 
 def test_estimate_catalog_colors_with_a_magnitude_term_and_a_floor(mocker):

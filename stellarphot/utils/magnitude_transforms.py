@@ -1907,8 +1907,9 @@ def estimate_catalog_colors(
                     np.where(in_band, zero_pointed, np.nan), errors, group, n_groups
                 )
             )
-            # Judged on the instrumental magnitudes, so that an image whose
-            # zero point could not be fit does not count against its stars.
+            # Judged on the instrumental magnitudes and their errors, so
+            # an image whose zero point could not be fit still counts
+            # toward the signal-to-noise ratio though not toward the mean.
             well_measured &= _well_measured(
                 in_band,
                 mags,

@@ -248,12 +248,16 @@ the bundled notebook does all of this when a color term is in ``vary``.
 
 Each band's magnitude for the night is that of the star's mean flux over
 the night's images, which, unlike an error-weighted mean of magnitudes, is
-not biased bright for faint stars. A star gets no estimate if, in either
-band, it has no usable image or the median signal-to-noise ratio of its
-usable images is below ``min_snr`` (default 5). An image with no magnitude
-for a star is left out of that star's mean. A whole night gets no estimates, with a warning, when too
-few of its stars have catalog colors, when those stars are too alike in color,
-or when their colors are too noisy for how much they differ.
+not biased bright by the noise in the weights. An image on which a star has
+no magnitude, or no positive, finite error, is left out of that star's
+mean, as is an image whose zero point could not be fit. A star gets no
+estimate if, in either band, no image is left or the median signal-to-noise
+ratio of its measurements is below ``min_snr`` (default 5). A star so faint
+that its net counts are negative on some images has no magnitude on those,
+so its mean comes out too bright and its color wrong, with an error that
+does not show it. A whole night gets no estimates, with a warning, when too
+few of its stars have catalog colors, when those stars are too alike in
+color, or when their colors are too noisy for how much they differ.
 ``color_est_error`` comes from the scatter of the star's own
 images, or their quoted errors when larger, and the uncertainty of the fitted
 relation. It leaves out errors that are the same on every image, such as
