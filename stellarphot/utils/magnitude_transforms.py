@@ -1319,7 +1319,7 @@ def _instrumental_color(first, second):
     return first_mean - second_mean, np.hypot(first_error, second_error), weighting
 
 
-def _well_measured(in_band, mags, errors, group, n_groups, min_snr, min_fraction):
+def _well_measured(in_band, mags, errors, group, n_groups, min_snr):
     """
     Whether each group is measured well enough in one band to be used.
 
@@ -1342,14 +1342,11 @@ def _well_measured(in_band, mags, errors, group, n_groups, min_snr, min_fraction
         Smallest median signal-to-noise ratio of a group's usable rows in
         the band.
 
-    min_fraction : float
-        Smallest fraction of a group's rows in the band that must be
-        usable.
-
     Returns
     -------
     `numpy.ndarray`
-        For each group, ``True`` if it meets both limits.
+        For each group, ``True`` if it has a usable row in the band and
+        meets the limit.
 
     Notes
     -----
@@ -1359,16 +1356,12 @@ def _well_measured(in_band, mags, errors, group, n_groups, min_snr, min_fraction
     ``2.5 / ln(10)`` divided by its uncertainty.
     """
     usable = in_band & np.isfinite(mags) & np.isfinite(errors) & (errors > 0)
-    n_rows = np.bincount(group[in_band], minlength=n_groups)
     n_usable = np.bincount(group[usable], minlength=n_groups)
     snr = _group_medians(
         _MAG_PER_FRACTIONAL_FLUX / errors[usable], group[usable], n_groups
     )
-    fraction = np.zeros(n_groups)
-    seen = n_rows > 0
-    fraction[seen] = n_usable[seen] / n_rows[seen]
     # A NaN median, for a group with nothing usable, compares as False.
-    return (n_usable > 0) & (fraction >= min_fraction) & (snr >= min_snr)
+    return (n_usable > 0) & (snr >= min_snr)
 
 
 def _scatter_outliers(noise_variance, mag, candidates):
@@ -1598,7 +1591,6 @@ def estimate_catalog_colors(
     search_radius=None,
     in_place=True,
     min_snr=5.0,
-    min_image_fraction=0.8,
     error_floor=0.0,
 ):
     """
@@ -1649,14 +1641,6 @@ def estimate_catalog_colors(
         the images on which the star has a usable measurement: a finite
         magnitude and a positive, finite error. Zero turns the limit off.
 
-    min_image_fraction : float, optional
-        Smallest fraction of a star's images in each of the two bands that
-        night that must have a usable measurement for it to get an
-        estimate. Greater than zero and at most one. The fraction is of the
-        images in which the star has a row, so a star with rows in only a
-        few of a night's images is judged on those. On a night with 2 to 4
-        images in a band, one unusable image drops the star at the default.
-
     error_floor : float, optional
         Uncertainty, in magnitudes, added in quadrature to every
         ``color_est_error``.
@@ -1671,7 +1655,7 @@ def estimate_catalog_colors(
         R-I on R and I rows, B-V on B and V rows -- and the same value on
         every row of one star, one night and one color. Both are NaN for a
         star not observed in both passbands of the color that night, for a
-        star that misses ``min_snr`` or ``min_image_fraction`` in either
+        star that misses ``min_snr``, or has no usable measurement, in either
         passband that night, and for a passband whose color could not be
         estimated at all.
 
@@ -1696,8 +1680,9 @@ def estimate_catalog_colors(
     2. Each star's zero-pointed magnitudes are turned into fluxes, the
        fluxes are averaged, without weights, over the night in each band,
        and the magnitudes of the two means are differenced to give an
-       instrumental color. Only stars that meet ``min_snr`` and
-       ``min_image_fraction`` in both bands get one.
+       instrumental color. Only stars that meet ``min_snr`` in both bands
+       get one. An image on which a star has no usable measurement is left
+       out of that star's mean.
     3. Each night, the catalog color of the stars that have one is fit as a
        linear function of instrumental color -- and of magnitude, when
        ``vary`` has a magnitude term -- and the fit is evaluated for every
@@ -1709,12 +1694,13 @@ def estimate_catalog_colors(
     mean of the magnitudes of a faint star comes out too bright -- by about
     0.05 mag over many images that each have an error of 0.2 mag. An image
     on which a star's net counts were negative has no magnitude and cannot
-    enter the mean, which biases it the same way; ``min_image_fraction`` is
-    what keeps such stars from getting an estimate, and ``min_snr`` keeps
-    out stars faint enough for that to happen often. The signal-to-noise ratio is
-    judged from the star's own measured flux, so a faint star whose
-    aperture holds light from a bright neighbour can pass the cut and get
-    a wrong color.
+    enter the mean, which biases it the same way; ``min_snr`` keeps out
+    most stars faint enough for that to happen. The signal-to-noise ratio
+    is judged from the quoted errors of the star's usable images and from
+    its own measured flux, so a few stars pass the cut and get a wrong
+    color with an error too small to show it: a star faint enough to have
+    negative net counts on some images, and a star whose sky annulus or
+    aperture holds light from a bright neighbour.
 
     The relation in step 3 is exact for a transform with linear color and
     magnitude terms, which is the default; with the quadratic terms ``"b"``
@@ -1814,11 +1800,6 @@ def estimate_catalog_colors(
     # Written so that NaN fails each test.
     if not min_snr >= 0:
         raise ValueError(f"min_snr must be zero or more, not {min_snr}.")
-    if not 0 < min_image_fraction <= 1:
-        raise ValueError(
-            "min_image_fraction must be more than zero and at most one, "
-            f"not {min_image_fraction}."
-        )
     if not (np.isfinite(error_floor) and error_floor >= 0):
         raise ValueError(
             f"error_floor must be a finite number, zero or more, not {error_floor}."
@@ -1935,7 +1916,6 @@ def estimate_catalog_colors(
                 group,
                 n_groups,
                 min_snr,
-                min_image_fraction,
             )
         # NaN, for a star that is not well measured, keeps it out of the fit
         # as well as giving it no estimate.

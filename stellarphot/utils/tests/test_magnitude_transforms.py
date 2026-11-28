@@ -5229,33 +5229,28 @@ def test_estimate_catalog_colors_needs_enough_signal_to_noise(
 
 
 @pytest.mark.parametrize(
-    "spoil, n_spoiled, min_image_fraction, estimated",
+    "spoil, n_spoiled, estimated",
     [
-        # Four of five images is 0.8 of them.
-        ("mag", 1, 0.8, True),
-        ("mag", 2, 0.8, False),
-        ("error", 2, 0.8, False),
-        ("mag", 2, 0.6, True),
-        ("error", 1, 1.0, False),
+        ("mag", 1, True),
+        ("mag", 2, True),
+        ("error", 2, True),
+        ("mag", 4, True),
+        ("mag", 5, False),
+        ("error", 5, False),
     ],
 )
-def test_estimate_catalog_colors_needs_enough_usable_images(
-    mocker, spoil, n_spoiled, min_image_fraction, estimated
+def test_estimate_catalog_colors_uses_whatever_images_are_usable(
+    mocker, spoil, n_spoiled, estimated
 ):
-    # stellarphot writes NaN for the magnitude of a star whose net counts
-    # are negative; leaving those images out of the mean biases it bright,
-    # so a star that has too many of them gets no estimate.
+    # An image with no magnitude or no error for a star is left out of that
+    # star's mean. The star still gets an estimate from its other images,
+    # however few, and none only when it has no usable image in a band.
     night = _two_band_night(n_images=5)
     rows = np.flatnonzero(_target_rows(night.observed, night, "R"))[:n_spoiled]
     column = {"mag": "mag_inst", "error": "mag_error"}[spoil]
     night.observed[column][rows] = np.nan
 
-    result = _estimate_colors(
-        mocker,
-        night.catalog,
-        night.observed,
-        min_image_fraction=min_image_fraction,
-    )
+    result = _estimate_colors(mocker, night.catalog, night.observed)
 
     is_target = _target_rows(result, night)
     assert np.isfinite(result["color_est"][is_target]).all() == estimated
@@ -5784,11 +5779,11 @@ def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(mocker
 
 
 def test_estimate_catalog_colors_judges_each_night_on_its_own_images(mocker):
-    # The target loses two of its five R images on the second night only,
-    # so that night alone gives it no estimate.
+    # The target loses all of its R images on the second night only, so
+    # that night alone gives it no estimate.
     first = _two_band_night(night=60000, n_images=5)
     second = _two_band_night(night=60001, n_images=5)
-    rows = np.flatnonzero(_target_rows(second.observed, second, "R"))[:2]
+    rows = np.flatnonzero(_target_rows(second.observed, second, "R"))
     second.observed["mag_inst"][rows] = np.nan
     observed = vstack([first.observed, second.observed])
 
@@ -5834,9 +5829,6 @@ def test_estimate_catalog_colors_with_a_magnitude_term_and_a_floor(mocker):
     [
         ("min_snr", -1.0),
         ("min_snr", np.nan),
-        ("min_image_fraction", 0.0),
-        ("min_image_fraction", 1.01),
-        ("min_image_fraction", np.nan),
         ("error_floor", -0.001),
         ("error_floor", np.nan),
         ("error_floor", np.inf),
