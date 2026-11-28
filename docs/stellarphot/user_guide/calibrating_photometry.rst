@@ -256,10 +256,9 @@ ratio of its measurements is below ``min_snr`` (default 5). A star so faint
 that its net counts are negative on some images has no magnitude on those,
 so its mean comes out too bright and its color wrong, with an error that
 does not show it. A whole night gets no estimates, with a warning, when too
-few of its stars have catalog colors, when those stars are too alike in
-color, or when their colors are too noisy for how much they differ.
-``color_est_error`` comes from the scatter of the star's own
-images, or their quoted errors when larger, and the uncertainty of the fitted
+few of its stars have catalog colors or when those stars are too alike in
+color. ``color_est_error`` comes from the scatter of the star's own images,
+or their quoted errors when larger, and the uncertainty of the fitted
 relation. It leaves out errors that are the same on every image, such as
 flat-field errors and light from neighbours; ``error_floor`` adds a value in
 quadrature for those. No one value suits every star, so the default is zero.

@@ -10,7 +10,6 @@ from astropy.table import MaskedColumn, QTable, Table, vstack
 from astropy.utils.data import get_pkg_data_filename
 from astropy.utils.exceptions import AstropyUserWarning
 from astropy.utils.metadata import MergeConflictWarning
-from scipy import stats
 
 from stellarphot.conftest import SERVER_DOWN_ERRORS
 
@@ -30,7 +29,6 @@ from ..magnitude_transforms import (
     _MIN_FIT_SIGMA,
     _WIDE_FIELD_RADIUS,
     UnsupportedPassbandError,
-    _instrumental_color,
     _night_means,
     _observed_field,
     _to_float_array,
@@ -4846,7 +4844,6 @@ def _two_band_night(
     noise_sigma=0.0,
     color_range=(0.2, 1.2),
     seed=_SEED,
-    colors=None,
     file_name="{band}_{night}_{image}.fit",
 ):
     """
@@ -4894,10 +4891,6 @@ def _two_band_night(
     seed : int, optional
         Seed for the noise.
 
-    colors : array-like, optional
-        Colors of the catalogued stars, in place of random ones drawn from
-        ``color_range``.
-
     file_name : str, optional
         Format of the name of each image's file, filled in with its
         ``band``, ``night`` and ``image`` number.
@@ -4922,8 +4915,6 @@ def _two_band_night(
     # Not seeded by ``seed``: the stars are the same from one realization
     # of the noise to the next.
     cat_color = np.random.default_rng(_SEED).uniform(*color_range, size=n_stars)
-    if colors is not None:
-        cat_color = np.asarray(colors, dtype=float)
 
     errors = np.full(n_stars, _FAKE_CATALOG_ERROR)
     catalog = _FakeCatalogTable(
@@ -5166,7 +5157,7 @@ def test_night_means_averages_fluxes_and_takes_the_larger_error():
     errors = np.array([0.001, 0.001, 0.002, 0.05, 0.04, 0.05, 0.03, 0.01, -1.0, 0])
     group = np.array([0, 0, 0, 1, 1, 1, 2, 3, 3, 3])
 
-    mean, error, quoted_error, noise_variance = _night_means(values, errors, group, 5)
+    mean, error = _night_means(values, errors, group, 5)
 
     for number, branch in ((0, "scatter"), (1, "propagated")):
         rows = group == number
@@ -5175,9 +5166,6 @@ def test_night_means_averages_fluxes_and_takes_the_larger_error():
         )
         assert mean[number] == pytest.approx(expected_mean, rel=1e-12)
         assert error[number] == pytest.approx(expected_error, rel=1e-12)
-        # The quoted errors alone, and the variance from the scatter alone.
-        assert quoted_error[number] == pytest.approx(propagated, rel=1e-12)
-        assert noise_variance[number] == pytest.approx(scatter**2, rel=1e-12)
         # The case covers the branch it is meant to.
         assert expected_error == {"scatter": scatter, "propagated": propagated}[branch]
         assert propagated != pytest.approx(scatter, rel=0.5)
@@ -5189,10 +5177,7 @@ def test_night_means_averages_fluxes_and_takes_the_larger_error():
     # One image has no scatter; its quoted error is all there is.
     assert mean[2] == pytest.approx(14.0, rel=1e-12)
     assert error[2] == pytest.approx(0.03, rel=1e-12)
-    assert quoted_error[2] == pytest.approx(0.03, rel=1e-12)
-    assert noise_variance[2] == pytest.approx(0.03**2, rel=1e-12)
-    for result in (mean, error, quoted_error, noise_variance):
-        assert np.isnan(result[3:]).all()
+    assert np.isnan(mean[3:]).all() and np.isnan(error[3:]).all()
 
 
 def test_night_means_is_not_biased_for_a_faint_star():
@@ -5207,7 +5192,7 @@ def test_night_means_is_not_biased_for_a_faint_star():
     mags = -2.5 * np.log10(flux)
     errors = _MAG_PER_FRACTIONAL_FLUX * (1 / snr) / flux
 
-    mean, error, *_ = _night_means(mags, errors, np.zeros(n_images, dtype=int), 1)
+    mean, error = _night_means(mags, errors, np.zeros(n_images, dtype=int), 1)
 
     # The true magnitude is zero.
     assert abs(mean[0]) < 3 * error[0]
@@ -5325,7 +5310,6 @@ def test_estimate_catalog_colors_leaves_failing_stars_out_of_the_relation(
     result = _estimate_colors(mocker, night.catalog, night.observed, min_snr=min_snr)
 
     color_inst, color_inst_error, mag, color_cat, magnitude_term = spy.call_args.args
-    weighting = spy.call_args.kwargs
     fitted, _ = spy.spy_return
     # It has a catalog color, so only the rule can keep it out.
     assert np.isfinite(color_cat[faint])
@@ -5343,7 +5327,6 @@ def test_estimate_catalog_colors_leaves_failing_stars_out_of_the_relation(
             mag[others],
             color_cat[others],
             magnitude_term,
-            **{name: value[others] for name, value in weighting.items()},
         )
         np.testing.assert_allclose(fitted[others], alone, rtol=1e-12)
 
@@ -5423,223 +5406,6 @@ def test_estimate_catalog_colors_adds_the_error_floor_in_quadrature(mocker):
     )
 
 
-def _color_relation_inputs(n_stars=30, sigma=0.02, catalog_scatter=0.03, seed=_SEED):
-    """
-    Keyword arguments for `_fit_color_relation`: fit stars with noisy
-    instrumental colors from 0.2 to 1.2 on the relation 0.1 + 1.2 times
-    color, catalog colors that scatter by ``catalog_scatter``, magnitudes
-    from 11 to 15 in a fixed shuffled order, and, last, a target at color
-    2.0 that the catalog does not hold. Every star's noise variance is
-    exactly ``sigma`` squared.
-    """
-    rng = np.random.default_rng(seed)
-    true_color = np.append(np.linspace(0.2, 1.2, n_stars), 2.0)
-    color_cat = 0.1 + 1.2 * true_color[:-1]
-    color_cat += rng.normal(0.0, catalog_scatter, n_stars)
-    error = np.full(n_stars + 1, sigma)
-    return {
-        "color_inst": true_color + rng.normal(0.0, sigma, n_stars + 1),
-        "color_inst_error": error,
-        "mag": np.random.default_rng(0).permutation(
-            np.linspace(11.0, 15.0, n_stars + 1)
-        ),
-        "color_cat": np.append(color_cat, np.nan),
-        "magnitude_term": False,
-        "weight_error": error.copy(),
-        "noise_variance": np.full(n_stars + 1, sigma**2),
-    }
-
-
-@pytest.mark.parametrize("extra_variance", [0.01, 0.1, 1.0])
-def test_fit_color_relation_leaves_out_a_star_whose_images_scatter_wildly(
-    extra_variance,
-):
-    # A bright fit star -- weighted at the floor -- whose images scatter
-    # wildly but whose mean color lands near the relation, so the clip on
-    # catalog color never drops it: a variable, or a cosmic ray. Corrected
-    # for all that noise at full weight, the slope for everyone else would
-    # be far too steep. The smallest excess makes its variance 26 times
-    # that of every other star. It is left out: the fit is the one made
-    # without it.
-    inputs = _color_relation_inputs()
-    inputs["weight_error"][0] = 0.002
-    inputs["noise_variance"][0] += extra_variance
-
-    wild, _ = magnitude_transforms._fit_color_relation(**inputs)
-
-    inputs["color_cat"][0] = np.nan
-    without, _ = magnitude_transforms._fit_color_relation(**inputs)
-    np.testing.assert_allclose(wild, without, rtol=1e-12)
-
-
-def _realistic_noise_variance(mag, n_images):
-    """
-    Variances of the instrumental color of stars of magnitude ``mag`` as the
-    scatter of ``n_images`` images in each band might estimate them, for
-    images whose noise is photon noise plus 0.02 mag that the quoted errors
-    leave out -- ten times the quoted error for the brightest stars.
-
-    The estimates are the true variance times evenly spaced quantiles of the
-    distribution such an estimate follows, from the 0.5th to the 99.5th
-    percentile, in a fixed shuffled order: what a night might give, but the
-    same every time.
-    """
-    quoted = 0.002 * 10 ** (0.2 * (mag - 11))
-    variance = 2 * (quoted**2 + 0.02**2) / n_images
-    # Two bands of n_images - 1 degrees of freedom each.
-    dof = 2 * (n_images - 1)
-    quantiles = np.linspace(0.005, 0.995, len(mag))
-    spread = stats.chi2.ppf(quantiles, dof) / dof
-    return quoted, variance * np.random.default_rng(0).permutation(spread)
-
-
-@pytest.mark.parametrize("n_images", [2, 3, 5])
-def test_scatter_outliers_spares_stars_that_all_scatter_more_than_quoted(n_images):
-    mag = np.linspace(11.0, 17.0, 300)
-    quoted, noise_variance = _realistic_noise_variance(mag, n_images)
-    # The brightest really are ten times their quoted error.
-    assert np.sqrt(2 * (quoted[0] ** 2 + 0.02**2)) > 10 * np.sqrt(2) * quoted[0]
-    candidates = np.ones(len(mag), dtype=bool)
-
-    wild = magnitude_transforms._scatter_outliers(noise_variance, mag, candidates)
-
-    assert not wild.any()
-
-    # A bright star whose images scatter by 0.1 mag more is caught.
-    noise_variance[0] += 0.01
-    wild = magnitude_transforms._scatter_outliers(noise_variance, mag, candidates)
-    assert wild[0]
-    assert wild.sum() == 1
-
-
-def test_scatter_outliers_needs_enough_stars():
-    # With too few stars to say what is ordinary, none is called wild.
-    noise_variance = np.array([1e-4] * 6 + [1.0])
-    mag = np.arange(7.0)
-
-    wild = magnitude_transforms._scatter_outliers(
-        noise_variance, mag, np.ones(7, dtype=bool)
-    )
-
-    assert not wild.any()
-
-
-@pytest.mark.parametrize("magnitude_term", [False, True])
-@pytest.mark.parametrize("fraction, defined", [(0.6, False), (0.4, True)])
-def test_fit_color_relation_refuses_when_noise_swamps_the_spread(
-    magnitude_term, fraction, defined
-):
-    # The noise said to be in the fit stars' colors is a set fraction of
-    # their spread in color -- what is left of it once the magnitude term,
-    # if any, has taken its share. Past half, what remains after the
-    # correction is too little to define a slope. Catalog colors exactly on
-    # the relation, so that the clip, which a slope steepened by the
-    # correction can set off, drops none of them.
-    n_stars = 10
-    inputs = _color_relation_inputs(n_stars=n_stars, sigma=1e-4, catalog_scatter=0)
-    inputs["magnitude_term"] = magnitude_term
-    x = inputs["color_inst"][:n_stars]
-    columns = [np.ones(n_stars)]
-    if magnitude_term:
-        columns.append(inputs["mag"][:n_stars])
-    others = np.column_stack(columns)
-    residual = x - others @ np.linalg.lstsq(others, x)[0]
-    inputs["noise_variance"][:] = fraction * np.mean(residual**2)
-
-    estimate, error = magnitude_transforms._fit_color_relation(**inputs)
-
-    assert (estimate is not None) == defined
-    assert (error is not None) == defined
-
-
-def _night_with_scatter_in_its_images(fraction):
-    """
-    A noise-free synthetic night whose comparison stars' images are made to
-    scatter, so that the noise variance of their instrumental colors is
-    ``fraction`` of their spread in color left after the constant and the
-    magnitude term.
-
-    Each comparison star's three images in each band are moved by +d, -d
-    and 0 mag, or -d, +d and 0 for every other star, so that the zero point
-    of each image, and every star's color, is unchanged.
-    """
-    n_stars = 16
-    # Evenly spread over 0.3 mag, in a fixed order unrelated to magnitude.
-    colors = np.random.default_rng(0).permutation(np.linspace(0.55, 0.85, n_stars))
-    night = _two_band_night(n_stars=n_stars, n_images=3, colors=colors)
-    true_color = night.true_color[:n_stars]
-    # The instrumental color, and the first band's zero-pointed magnitude,
-    # up to constants that do not change the spread.
-    color_inst = true_color / night.color_slope
-    mag = night.true_mag["R"][:n_stars] - 0.1 * true_color
-    others = np.column_stack([np.ones(n_stars), mag])
-    residual = color_inst - others @ np.linalg.lstsq(others, color_inst)[0]
-    spread = np.mean(residual**2)
-
-    def noise_variance(d):
-        # Both bands move alike, so the color's variance is twice a band's.
-        pattern = np.array([d, -d, 0.0])
-        *_, variance = _night_means(pattern, np.full(3, 1e-5), np.zeros(3, int), 1)
-        return 2 * variance[0]
-
-    # The variance goes very nearly as the square of d.
-    d = 0.1 * np.sqrt(fraction * spread / noise_variance(0.1))
-    assert noise_variance(d) == pytest.approx(fraction * spread, rel=0.01)
-
-    for star in range(n_stars):
-        sign = 1 if star % 2 else -1
-        for band in ("R", "I"):
-            rows = np.flatnonzero(
-                (night.observed["star_id"] == star + 1)
-                & (night.observed["passband"] == band)
-            )
-            night.observed["mag_inst"][rows] += sign * np.array([d, -d, 0.0])
-    return night
-
-
-def test_estimate_catalog_colors_refuses_a_night_too_noisy_for_its_colors(
-    mocker, monkeypatch, caplog
-):
-    # The noise in the comparison stars' instrumental colors is three
-    # quarters of their spread in color, and the night gets no relation
-    # rather than a slope resting on the difference of the two.
-    night = _night_with_scatter_in_its_images(0.75)
-
-    with caplog.at_level(logging.WARNING, logger=_MAGNITUDE_TRANSFORMS_LOGGER):
-        result = _estimate_colors(mocker, night.catalog, night.observed)
-
-    assert np.isnan(result["color_est"]).all()
-    assert np.isnan(result["color_est_error"]).all()
-    assert any("too noisy" in r.message for r in caplog.records)
-
-    # Without the limit the same night does get a relation.
-    monkeypatch.setattr(magnitude_transforms, "_MAX_NOISE_FRACTION", np.inf)
-    result = _estimate_colors(mocker, night.catalog, night.observed)
-    assert np.isfinite(result["color_est"]).all()
-
-
-def test_estimate_catalog_colors_does_not_refuse_an_ordinary_night(mocker, monkeypatch):
-    # Noise a quarter of the spread in color, and a night of thirty stars
-    # spanning a magnitude in color at 0.15 mag per image, both get the
-    # relation they would without the limit.
-    for night in (
-        _night_with_scatter_in_its_images(0.25),
-        _two_band_night(n_images=3, noise_sigma=0.15),
-    ):
-        with_limit = _estimate_colors(
-            mocker, night.catalog, night.observed, in_place=False
-        )
-        with monkeypatch.context() as patch:
-            patch.setattr(magnitude_transforms, "_MAX_NOISE_FRACTION", np.inf)
-            without_limit = _estimate_colors(
-                mocker, night.catalog, night.observed, in_place=False
-            )
-
-        assert np.isfinite(with_limit["color_est"]).all()
-        for column in ("color_est", "color_est_error"):
-            np.testing.assert_array_equal(with_limit[column], without_limit[column])
-
-
 def test_fit_color_relation_error_leaves_out_the_scatter_of_the_fit_stars():
     # Catalog colors that scatter about the relation by far more than the
     # instrumental errors. That scatter reaches the error of an estimate
@@ -5658,13 +5424,7 @@ def test_fit_color_relation_error_leaves_out_the_scatter_of_the_fit_stars():
     color_inst_error = np.full(n_stars + 1, 1e-5)
 
     estimate, error = magnitude_transforms._fit_color_relation(
-        color_inst,
-        color_inst_error,
-        np.zeros(n_stars + 1),
-        color_cat,
-        False,
-        weight_error=color_inst_error,
-        noise_variance=color_inst_error**2,
+        color_inst, color_inst_error, np.zeros(n_stars + 1), color_cat, False
     )
 
     design = np.column_stack([np.ones_like(color_inst), color_inst])
@@ -5681,125 +5441,6 @@ def test_fit_color_relation_error_leaves_out_the_scatter_of_the_fit_stars():
         rtol=1e-6,
     )
     assert error[fit].max() < 0.3 * scatter
-
-
-# Color relation of the simulated nights below: catalog color is this
-# intercept plus this slope times instrumental color.
-_SIMULATED_RELATION = (0.1, 1.2)
-
-# Instrumental color of the simulated nights' target, redder than every
-# comparison star, so that an error in the slope shows up in its estimate.
-_SIMULATED_TARGET_COLOR = 2.0
-
-
-def _simulated_target_offsets(
-    n_images, sigma, quoted_factor=1.0, n_trials=300, n_stars=30, seed=_SEED
-):
-    """
-    Estimate the color of a red target on many simulated nights, from the
-    zero-pointed magnitudes on, the way `estimate_catalog_colors` does.
-
-    Parameters
-    ----------
-
-    n_images : int
-        Number of images in each band.
-
-    sigma : float
-        Noise of each image, in magnitudes, as a fraction of the true flux.
-
-    quoted_factor : float, optional
-        Factor by which the quoted errors misstate the noise, as they do
-        when the read noise assumed is not the night's.
-
-    n_trials : int, optional
-        Number of nights.
-
-    n_stars : int, optional
-        Number of comparison stars, spread in instrumental color from 0.2
-        to 1.2, with catalog colors that scatter by 0.03 about the relation.
-
-    seed : int, optional
-        Seed for the noise.
-
-    Returns
-    -------
-    offsets, errors : `numpy.ndarray`
-        For each night, the target's estimate minus its true color, and its
-        reported error.
-    """
-    rng = np.random.default_rng(seed)
-    intercept, slope = _SIMULATED_RELATION
-    group = np.repeat(np.arange(n_stars + 1), n_images)
-    offsets, errors = [], []
-    for _ in range(n_trials):
-        true_color = np.append(rng.uniform(0.2, 1.2, n_stars), _SIMULATED_TARGET_COLOR)
-        color_cat = intercept + slope * true_color[:-1]
-        color_cat = np.append(color_cat + rng.normal(0, 0.03, n_stars), np.nan)
-        bands = []
-        for true_mag in (np.zeros(n_stars + 1), -true_color):
-            true_flux = 10 ** (-0.4 * true_mag[group])
-            flux = true_flux * (
-                1 + rng.normal(0, sigma / _MAG_PER_FRACTIONAL_FLUX, group.size)
-            )
-            # From the measured flux, as stellarphot works it out.
-            quoted = quoted_factor * sigma * true_flux / flux
-            bands.append(
-                _night_means(-2.5 * np.log10(flux), quoted, group, n_stars + 1)
-            )
-        color_inst, color_error, weighting = _instrumental_color(*bands)
-        estimate, error = magnitude_transforms._fit_color_relation(
-            color_inst, color_error, bands[0][0], color_cat, False, **weighting
-        )
-        offsets.append(estimate[-1] - (intercept + slope * _SIMULATED_TARGET_COLOR))
-        errors.append(error[-1])
-    return np.array(offsets), np.array(errors)
-
-
-@pytest.mark.parametrize("quoted_factor", [1.0, 0.5, 2.0])
-def test_color_relation_is_not_biased_with_few_images(quoted_factor):
-    # Three images in each band. The larger of the scatter and the quoted
-    # errors is a fair error to report but is biased high, and correcting
-    # the slope for that much noise steepens it. The correction uses the
-    # scatter alone, so it is right whether or not the quoted errors are.
-    # Enough nights that the bounds below sit about five standard deviations
-    # of their statistic from its typical value.
-    offsets, errors = _simulated_target_offsets(3, 0.1, quoted_factor, n_trials=1000)
-
-    # A slope corrected for noise keeps a small bias when the noise is not
-    # much smaller than the spread of colors, about +0.02 mag here even with
-    # the noise known exactly. Correcting with the larger of the two errors
-    # gave +0.05 with honest quoted errors and +0.6 with ones twice too big.
-    assert abs(offsets.mean()) < 0.04
-    # The reported error takes the quoted errors when they are the larger,
-    # so it is right when they are and too big when they overstate the
-    # noise.
-    spread = np.std(offsets / errors)
-    if quoted_factor <= 1:
-        assert 0.8 < spread < 1.25
-    else:
-        assert spread < 0.8
-
-
-def test_estimate_catalog_colors_weights_by_quoted_errors(mocker):
-    # The relation is weighted by what the quoted errors give, and corrected
-    # for the noise the scatter of each star's images shows; the reported
-    # error is the larger of the two.
-    sigma = 0.02
-    n_images = 3
-    night = _two_band_night(noise_sigma=sigma, n_images=n_images)
-    spy = mocker.spy(magnitude_transforms, "_fit_color_relation")
-
-    _estimate_colors(mocker, night.catalog, night.observed)
-
-    _, color_error, *_ = spy.call_args.args
-    weight_error = spy.call_args.kwargs["weight_error"]
-    noise_variance = spy.call_args.kwargs["noise_variance"]
-    # Every image quotes the same error, and fluxes differ by a few percent.
-    np.testing.assert_allclose(weight_error, sigma * np.sqrt(2 / n_images), rtol=0.05)
-    assert (noise_variance <= color_error**2 * (1 + 1e-12)).all()
-    assert (noise_variance < 0.5 * weight_error**2).any()
-    assert (noise_variance > 1.5 * weight_error**2).any()
 
 
 def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(
