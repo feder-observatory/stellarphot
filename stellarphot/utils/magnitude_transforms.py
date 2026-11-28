@@ -108,11 +108,11 @@ _SCATTER_NEIGHBOURS = 9
 # ordinary for the night cannot be told.
 _MIN_SCATTER_STARS = 8
 
-# Largest fraction of the fit stars' weighted spread in instrumental color --
-# what is left after the constant and any magnitude term -- that the
-# correction for their noise may remove. Past this the slope rests on the
-# small difference of two noisy sums and swings wildly from night to night;
-# the night gets no relation instead.
+# Largest fraction of the fit stars' weighted spread in instrumental color,
+# or in magnitude when the relation has a magnitude term -- what is left
+# after the other terms -- that the correction for their noise may be. Past
+# this the coefficient rests on the small difference of two noisy sums and
+# swings wildly from night to night; the night gets no relation instead.
 _MAX_NOISE_FRACTION = 0.5
 
 # A fractional flux error times this is a magnitude error, and a magnitude
@@ -1308,9 +1308,9 @@ def _instrumental_color(first, second):
         The keyword arguments of `_fit_color_relation`: ``weight_error``,
         the uncertainty of the color from the quoted errors;
         ``noise_variance``, the variance of the color from the scatter of
-        the images; and ``mag_error`` and ``mag_noise_variance``, the
-        uncertainty and the variance from the scatter of the first band's
-        mean alone.
+        the images; ``mag_error``, the uncertainty of the first band's mean,
+        as ``first`` reports it; and ``mag_noise_variance``, the variance of
+        the first band's mean from the scatter of its images.
     """
     first_mean, first_error, first_quoted, first_variance = first
     second_mean, second_error, second_quoted, second_variance = second
@@ -1502,15 +1502,17 @@ def _fit_color_relation(
     is large when the first band is much the noisier and the stars span
     little in magnitude.
 
-    The weighted spread in color that the other terms leave -- the color
-    term of the normal equations less what the other terms explain of it
-    -- is what the slope rests on. When the corrections would remove more
-    than `_MAX_NOISE_FRACTION` of it -- the colors differ by little more
-    than their noise -- the slope is the small difference of two noisy
-    sums and can be wildly wrong, so no relation is returned. What they
-    remove is that spread worked out before the corrections less that
-    spread worked out after them, so that the corrections to the magnitude
-    term count as well. The corrected normal equations must also still be
+    Each corrected coefficient rests on the weighted spread of its
+    regressor that the other terms leave: its term of the normal equations
+    less what the other terms explain of it. When the noise subtracted from
+    that term is more than `_MAX_NOISE_FRACTION` of that spread -- the
+    colors, or with a magnitude term the magnitudes, differ by little more
+    than their noise -- the coefficient is the small difference of two
+    noisy sums and can be wildly wrong, so no relation is returned. The
+    spread is taken before any correction, and each term's own noise is
+    compared with it: measuring instead how much the corrections reduce
+    the spread misses noise that another noisy term, sharing it, already
+    seemed to explain. The corrected normal equations must also still be
     positive definite and not nearly singular, or no relation is returned.
 
     The uncertainty has two parts, added in quadrature. The first is the
@@ -1546,8 +1548,15 @@ def _fit_color_relation(
         fit &= np.isfinite(mag_noise_variance)
     weights = 1 / np.maximum(weight_error, _MIN_FIT_SIGMA)
 
-    # The columns other than the color.
-    others = [0, *range(2, n_terms)]
+    # The columns whose noise is corrected for: the color and any magnitude.
+    noisy = range(1, n_terms)
+
+    def unexplained(matrix, column):
+        # The weighted spread in one column that the others do not explain.
+        others = [number for number in range(n_terms) if number != column]
+        return matrix[column, column] - matrix[column, others] @ np.linalg.solve(
+            matrix[np.ix_(others, others)], matrix[others, column]
+        )
 
     # Each pass either drops at least one star or ends the loop, so this
     # cannot run for longer than there are stars.
@@ -1559,11 +1568,7 @@ def _fit_color_relation(
 
         weighted_design = design[used] * weights[used, np.newaxis]
         normal = weighted_design.T @ weighted_design
-        # The noise in each star's regressors adds its covariance, times
-        # the square of the star's weight, to the weighted normal matrix:
-        # the color's variance to the color element and, with a magnitude
-        # term, the first band's variance to the magnitude element and to
-        # both elements pairing magnitude with color.
+        # What the noise in the regressors adds to the normal matrix.
         squared_weights = weights[used] ** 2
         noise = np.zeros((n_terms, n_terms))
         noise[1, 1] = np.sum(squared_weights * noise_variance[used])
@@ -1573,20 +1578,15 @@ def _fit_color_relation(
             )
         corrected = normal - noise
 
-        def unexplained(matrix):
-            # The weighted spread in color that the other terms do not
-            # account for: the color element of the normal matrix less what
-            # the other columns explain of it.
-            return matrix[1, 1] - matrix[1, others] @ np.linalg.solve(
-                matrix[np.ix_(others, others)], matrix[others, 1]
-            )
-
         try:
-            spread = unexplained(normal)
-            removed = spread - unexplained(corrected)
+            swamped = any(
+                noise[column, column]
+                > _MAX_NOISE_FRACTION * unexplained(normal, column)
+                for column in noisy
+            )
         except LinAlgError:
             return None, None
-        if removed > _MAX_NOISE_FRACTION * spread:
+        if swamped:
             return None, None
 
         normal = corrected
@@ -1784,15 +1784,12 @@ def estimate_catalog_colors(
     the star's two band means, scaled by how much the estimate changes
     with that mean; the uncertainty of the relation itself at the star's
     color and magnitude, which grows away from the stars that define it;
-    and ``error_floor``. The estimate changes with the second band's mean
-    by the slope of the relation, and with the first band's by the slope
-    plus the magnitude coefficient, if there is a magnitude term. The
-    uncertainty of each band's mean is that of the mean flux -- the larger
-    of the scatter of the star's own fluxes that night divided by the
-    square root of their number, and what the quoted errors give --
-    divided by the mean flux. The scatter of the
-    fitted stars about the relation is not added on its own: much of it is
-    the catalog's color errors, which say nothing about another star's
+    and ``error_floor``. The uncertainty of each band's mean is that of the
+    mean flux -- the larger of the scatter of the star's own fluxes that
+    night divided by the square root of their number, and what the quoted
+    errors give -- divided by the mean flux. The scatter of the fitted
+    stars about the relation is not added on its own: much of it is the
+    catalog's color errors, which say nothing about another star's
     estimate.
 
     ``error_floor`` exists because an error computed from the images

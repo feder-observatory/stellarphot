@@ -4910,9 +4910,10 @@ def _two_band_night(
         ``target_id``, the ``star_id`` of the target; ``true_color`` and
         ``true_mag``, the latter a dict of arrays keyed by passband, both
         indexed by ``star_id - 1``; ``mag_error``, the error quoted for
-        every instrumental magnitude; and ``color_slope``, what the catalog
-        color changes by per unit of zero-pointed instrumental color when
-        the bands share ``a``.
+        every instrumental magnitude; and ``color_slope`` and
+        ``magnitude_slope``, what the catalog color changes by per unit of
+        zero-pointed instrumental color and per unit of zero-pointed R
+        magnitude.
     """
     a_r, a_i = np.broadcast_to(a, (2,))
     mag_error = noise_sigma if noise_sigma else _NOISE_FREE_ERROR
@@ -4983,7 +4984,8 @@ def _two_band_night(
         true_color=true_color,
         true_mag=true_mag,
         mag_error=mag_error,
-        color_slope=1 / (1 - c_r + c_i),
+        color_slope=(1 + a_i) / (1 - c_r + c_i),
+        magnitude_slope=(a_r - a_i) / (1 - c_r + c_i),
     )
 
 
@@ -5362,12 +5364,16 @@ def test_estimate_catalog_colors_reports_the_measurement_error(mocker):
     np.testing.assert_allclose(result["color_est_error"], expected, rtol=1e-3)
 
 
-def test_estimate_catalog_colors_error_follows_its_formula(mocker):
+@pytest.mark.parametrize("a", [0.0, (0.03, -0.02)])
+def test_estimate_catalog_colors_error_follows_its_formula(mocker, a):
     # Noise-free, so the relation is exact and adds nothing to the error;
     # what is left is the target's own. Its R images scatter by more than
     # their errors say and its I images by less, so the error of the mean
     # comes from the scatter in one band and from the errors in the other.
-    night = _two_band_night(n_images=4)
+    # Bands with different magnitude coefficients give the relation a
+    # magnitude term, and the estimate then changes with the R mean by the
+    # sum of the two slopes.
+    night = _two_band_night(n_images=4, a=a)
     bands = {
         "R": (np.array([0.0, 0.02, -0.02, 0.01]), np.full(4, 0.001)),
         "I": (np.array([0.0, 1e-4, -1e-4, 0.0]), np.array([0.01, 0.02, 0.01, 0.015])),
@@ -5382,7 +5388,8 @@ def test_estimate_catalog_colors_error_follows_its_formula(mocker):
 
     result = _estimate_colors(mocker, night.catalog, night.observed)
 
-    expected = abs(night.color_slope) * np.hypot(band_errors["R"], band_errors["I"])
+    p, q = night.color_slope, night.magnitude_slope
+    expected = np.hypot((p + q) * band_errors["R"], p * band_errors["I"])
     rows = _target_rows(result, night)
     np.testing.assert_allclose(result["color_est_error"][rows], expected, rtol=1e-3)
 
@@ -5704,31 +5711,60 @@ def test_instrumental_color_hands_on_the_first_bands_own_errors():
     assert weighting["mag_noise_variance"] == pytest.approx(0.008)
 
 
-def _relation_coefficients_with_shared_noise(n_trials, n_stars=200, seed=_SEED):
+def _relation_coefficients_with_shared_noise(
+    n_trials,
+    n_stars=200,
+    color_spread=0.2,
+    mag_spread=0.2,
+    second_error=0.01,
+    magnitude_coefficient=0.0,
+    seed=_SEED,
+):
     """
     Fit the color relation, with its magnitude term, on many simulated
-    nights whose first band is much noisier than the second, and return
-    the coefficients of each night's relation.
+    nights whose first band is noisier than the second.
 
-    The stars' true colors and magnitudes each have a variance of 0.04.
-    The first band's mean has an error of 0.1 mag and the second's 0.01,
-    and both are known exactly. The catalog color is 0.1 plus the true
-    color, with no dependence on magnitude.
+    Parameters
+    ----------
+
+    n_trials : int
+        Number of nights.
+
+    n_stars : int, optional
+        Number of stars on each night.
+
+    color_spread, mag_spread : float, optional
+        Standard deviation of the stars' true colors and of their true
+        magnitudes.
+
+    second_error : float, optional
+        Error of the second band's mean; the first band's is 0.1 mag. Both
+        are known exactly.
+
+    magnitude_coefficient : float, optional
+        What the catalog color changes by per magnitude. It is 0.1 plus the
+        true color plus this times the true magnitude, less a constant.
+
+    seed : int, optional
+        Seed for the noise.
 
     Returns
     -------
-    `numpy.ndarray`
-        For each night, the constant, the color slope and the magnitude
-        coefficient, recovered from the estimates; one row per night.
+    coefficients : `numpy.ndarray`
+        For each night that got a relation, the constant, the color slope
+        and the magnitude coefficient, recovered from the estimates.
+
+    n_refused : int
+        Number of nights that got no relation.
     """
     rng = np.random.default_rng(seed)
     first_error = np.full(n_stars, 0.1)
-    second_error = np.full(n_stars, 0.01)
+    second_error = np.full(n_stars, second_error)
     color_error = np.hypot(first_error, second_error)
     coefficients = []
     for _ in range(n_trials):
-        true_color = rng.normal(0.0, 0.2, n_stars)
-        true_mag = 12.0 + rng.normal(0.0, 0.2, n_stars)
+        true_color = rng.normal(0.0, color_spread, n_stars)
+        true_mag = rng.normal(0.0, mag_spread, n_stars)
         first = true_mag + rng.normal(0.0, first_error)
         second = true_mag - true_color + rng.normal(0.0, second_error)
         color_inst = first - second
@@ -5737,66 +5773,74 @@ def _relation_coefficients_with_shared_noise(n_trials, n_stars=200, seed=_SEED):
             color_inst,
             color_error,
             first,
-            0.1 + true_color,
+            0.1 + true_color + magnitude_coefficient * true_mag,
             True,
             weight_error=color_error,
             noise_variance=color_error**2,
             mag_error=first_error,
             mag_noise_variance=first_error**2,
         )
+        if estimate is None:
+            continue
 
         # The estimate is the relation itself, so this recovers it exactly.
         design = np.column_stack(
             [np.ones(n_stars), color_inst, first - np.median(first)]
         )
         coefficients.append(np.linalg.lstsq(design, estimate)[0])
-    return np.array(coefficients)
+    return np.array(coefficients), n_trials - len(coefficients)
 
 
 def test_fit_color_relation_magnitude_term_allows_for_the_shared_noise():
-    # The magnitude term's regressor, the first band's mean, carries the
-    # same noise as the first band's part of the instrumental color. Left
-    # in, that shared noise steepens the color slope to about 1.06 and
-    # gives a magnitude coefficient of about -0.21 here, though the true
-    # relation has slope 1 and no magnitude term. With the noise allowed
-    # for, both are off by only about 0.007, the bias a moment correction
-    # keeps for a finite number of stars: it falls as one over their
-    # number, from 0.014 for 100 stars to 0.0015 for 800. Each night's
-    # coefficients scatter by about 0.05, so over 400 nights the mean has
-    # a standard error of about 0.0025, and the bounds below are about nine
-    # of those beyond that bias.
-    coefficients = _relation_coefficients_with_shared_noise(400)
+    # The first band's noise is in both the instrumental color and the
+    # magnitude term's regressor. Left in, it gives a magnitude coefficient
+    # of about 0.04 instead of 0.3 here, and 0.24 if only the magnitude
+    # element is left uncorrected. A correction for a finite number of
+    # stars keeps a bias of about 0.01; each night scatters by about 0.05,
+    # so the mean of 400 has a standard error of about 0.0025.
+    coefficients, n_refused = _relation_coefficients_with_shared_noise(
+        400, magnitude_coefficient=0.3
+    )
 
+    assert n_refused == 0
     _, slope, magnitude = coefficients.mean(axis=0)
     assert slope == pytest.approx(1.0, abs=0.03)
-    assert magnitude == pytest.approx(0.0, abs=0.03)
+    assert magnitude == pytest.approx(0.3, abs=0.03)
 
 
-@pytest.mark.parametrize(
-    "magnitude_term, q, expected",
-    [
-        # (1.2 + 0.6)**2 * 0.1**2 + 1.2**2 * 0.01**2
-        (True, 0.6, np.sqrt(0.0324 + 0.000144)),
-        # 1.2**2 * (0.1**2 + 0.01**2), the color's error times the slope
-        (False, 0.0, 1.2 * np.hypot(0.1, 0.01)),
-    ],
-)
-def test_fit_color_relation_error_follows_each_bands_error(magnitude_term, q, expected):
+@pytest.mark.parametrize("color_spread", [0.1, 0.3])
+def test_fit_color_relation_refuses_when_noise_swamps_the_magnitudes(color_spread):
+    # Stars whose magnitudes spread by 0.02 mag, far less than the first
+    # band's 0.1 mag of noise, cannot define a magnitude coefficient. The
+    # shared noise in the color seems explained by the magnitude term
+    # before correction, so the color's spread alone does not show it,
+    # whether that spread is small or large.
+    _, n_refused = _relation_coefficients_with_shared_noise(
+        100, n_stars=30, color_spread=color_spread, mag_spread=0.02, second_error=0.02
+    )
+
+    assert n_refused == 100
+
+
+def test_fit_color_relation_error_follows_each_bands_error():
     # With a magnitude term the estimate is k + (p + q) times the first
     # band's mean minus p times the second's, so the first band's error
     # counts (p + q) times and the second's p times. The fit stars follow
     # the relation exactly and add nothing to the error, which is the
-    # target's own: 0.1 mag in the first band and 0.01 in the second.
+    # target's own.
     n_stars = 30
+    p, q = 1.2, 0.6
+    first_error, second_error = 0.1, 0.01
     inputs = _color_relation_inputs(n_stars=n_stars, sigma=1e-5, catalog_scatter=0)
     mag = inputs["mag"]
     inputs["color_cat"][:n_stars] += q * (mag[:n_stars] - np.median(mag))
-    inputs["magnitude_term"] = magnitude_term
-    inputs["color_inst_error"][-1] = np.hypot(0.1, 0.01)
-    inputs["mag_error"][-1] = 0.1
+    inputs["magnitude_term"] = True
+    inputs["color_inst_error"][-1] = np.hypot(first_error, second_error)
+    inputs["mag_error"][-1] = first_error
 
     estimate, error = magnitude_transforms._fit_color_relation(**inputs)
 
+    expected = np.hypot((p + q) * first_error, p * second_error)
     # Not to the last bit: the tiny noise in the fit stars' colors moves the
     # slope by a few parts in a million.
     assert error[-1] == pytest.approx(expected, rel=1e-4)
