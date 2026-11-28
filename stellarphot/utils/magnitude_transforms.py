@@ -1305,16 +1305,20 @@ def _instrumental_color(first, second):
         Instrumental color of each group and its uncertainty.
 
     weighting : dict
-        The ``weight_error`` and ``noise_variance`` keyword arguments of
-        `_fit_color_relation`: the uncertainty of the color from the quoted
-        errors, and the variance of the color from the scatter of the
-        images.
+        The keyword arguments of `_fit_color_relation`: ``weight_error``,
+        the uncertainty of the color from the quoted errors;
+        ``noise_variance``, the variance of the color from the scatter of
+        the images; and ``mag_error`` and ``mag_noise_variance``, the
+        uncertainty and the variance from the scatter of the first band's
+        mean alone.
     """
     first_mean, first_error, first_quoted, first_variance = first
     second_mean, second_error, second_quoted, second_variance = second
     weighting = {
         "weight_error": np.hypot(first_quoted, second_quoted),
         "noise_variance": first_variance + second_variance,
+        "mag_error": first_error,
+        "mag_noise_variance": first_variance,
     }
     return first_mean - second_mean, np.hypot(first_error, second_error), weighting
 
@@ -1415,6 +1419,8 @@ def _fit_color_relation(
     *,
     weight_error,
     noise_variance,
+    mag_error,
+    mag_noise_variance,
 ):
     """
     Fit catalog color as a linear function of instrumental color.
@@ -1442,6 +1448,14 @@ def _fit_color_relation(
     noise_variance : `numpy.ndarray`
         Estimate of the variance of each instrumental color, which the fit
         corrects its slope for.
+
+    mag_error : `numpy.ndarray`
+        Uncertainty of each ``mag``; the part of ``color_inst_error`` that
+        comes from the first band.
+
+    mag_noise_variance : `numpy.ndarray`
+        Estimate of the variance of each ``mag``; the part of
+        ``noise_variance`` that comes from the first band.
 
     Returns
     -------
@@ -1474,24 +1488,44 @@ def _fit_color_relation(
     ``noise_variance`` is therefore subtracted from the color term of the
     normal equations, the standard moment correction for a regressor
     measured with known error. It has to be an unbiased estimate of the
-    variance: one biased high over-corrects and steepens the slope. The
-    noise's covariance with the magnitude term, whose regressor shares the
-    first band's noise, is left alone: it is small next to the spread of
-    the stars in magnitude.
+    variance: one biased high over-corrects and steepens the slope.
 
-    When the correction would remove more than `_MAX_NOISE_FRACTION` of
-    the weighted spread in color that the other terms leave -- the colors
-    differ by little more than their noise -- the slope is the small
-    difference of two noisy sums and can be wildly wrong, so no relation
-    is returned.
+    The magnitude term's regressor, ``mag``, is measured with error too,
+    and it is the first band's mean, whose noise is also part of the
+    color's: the two bands' noise being independent, the noise in ``mag``
+    has the variance ``mag_noise_variance`` and the same covariance with
+    the noise in the color. With a magnitude term the weighted sum of
+    ``mag_noise_variance`` is therefore also subtracted from the
+    magnitude term of the normal equations and from both of the terms that
+    pair it with color. Left in, the shared noise both steepens the slope
+    and gives the relation a spurious magnitude term, by an amount that
+    is large when the first band is much the noisier and the stars span
+    little in magnitude.
 
-    The uncertainty has two parts, added in quadrature: the star's own
-    ``color_inst_error`` scaled by the slope, and the uncertainty of
-    the fitted relation evaluated at the star, which grows away from the
-    stars that define it. The scatter of the fitted stars about the
-    relation enters only through the second, not by being added whole:
-    much of it is the catalog's own color errors, which the estimate for
-    another star does not suffer.
+    The weighted spread in color that the other terms leave -- the color
+    term of the normal equations less what the other terms explain of it
+    -- is what the slope rests on. When the corrections would remove more
+    than `_MAX_NOISE_FRACTION` of it -- the colors differ by little more
+    than their noise -- the slope is the small difference of two noisy
+    sums and can be wildly wrong, so no relation is returned. What they
+    remove is that spread worked out before the corrections less that
+    spread worked out after them, so that the corrections to the magnitude
+    term count as well. The corrected normal equations must also still be
+    positive definite and not nearly singular, or no relation is returned.
+
+    The uncertainty has two parts, added in quadrature. The first is the
+    star's own measurement error: the estimate goes as ``p`` times the
+    instrumental color plus ``q`` times ``mag``, for slope ``p`` and
+    magnitude coefficient ``q``, which is ``p + q`` times the first band's
+    mean less ``p`` times the second's. The first band's error, given by
+    ``mag_error``, is scaled by ``p + q`` and the second's, the rest of
+    ``color_inst_error``, by ``p``; without a magnitude term this is
+    ``color_inst_error`` scaled by the slope. The second part is the
+    uncertainty of the fitted relation evaluated at the star, which grows
+    away from the stars that define it. The scatter of the fitted stars
+    about the relation enters only through the second, not by being added
+    whole: much of it is the catalog's own color errors, which the
+    estimate for another star does not suffer.
     """
     columns = [np.ones_like(color_inst), color_inst]
     if magnitude_term:
@@ -1508,6 +1542,8 @@ def _fit_color_relation(
         & np.isfinite(weight_error)
         & np.isfinite(noise_variance)
     )
+    if magnitude_term:
+        fit &= np.isfinite(mag_noise_variance)
     weights = 1 / np.maximum(weight_error, _MIN_FIT_SIGMA)
 
     # The columns other than the color.
@@ -1523,23 +1559,37 @@ def _fit_color_relation(
 
         weighted_design = design[used] * weights[used, np.newaxis]
         normal = weighted_design.T @ weighted_design
-        # The noise in each color adds its variance, times the square of
-        # its weight, to this element of the weighted normal matrix.
-        correction = np.sum(weights[used] ** 2 * noise_variance[used])
-
-        # The weighted spread in color that the other terms do not account
-        # for: the color element of the normal matrix less what the other
-        # columns explain of it.
-        try:
-            explained = normal[1, others] @ np.linalg.solve(
-                normal[np.ix_(others, others)], normal[others, 1]
+        # The noise in each star's regressors adds its covariance, times
+        # the square of the star's weight, to the weighted normal matrix:
+        # the color's variance to the color element and, with a magnitude
+        # term, the first band's variance to the magnitude element and to
+        # both elements pairing magnitude with color.
+        squared_weights = weights[used] ** 2
+        noise = np.zeros((n_terms, n_terms))
+        noise[1, 1] = np.sum(squared_weights * noise_variance[used])
+        if magnitude_term:
+            noise[1, 2] = noise[2, 1] = noise[2, 2] = np.sum(
+                squared_weights * mag_noise_variance[used]
             )
+        corrected = normal - noise
+
+        def unexplained(matrix):
+            # The weighted spread in color that the other terms do not
+            # account for: the color element of the normal matrix less what
+            # the other columns explain of it.
+            return matrix[1, 1] - matrix[1, others] @ np.linalg.solve(
+                matrix[np.ix_(others, others)], matrix[others, 1]
+            )
+
+        try:
+            spread = unexplained(normal)
+            removed = spread - unexplained(corrected)
         except LinAlgError:
             return None, None
-        if correction > _MAX_NOISE_FRACTION * (normal[1, 1] - explained):
+        if removed > _MAX_NOISE_FRACTION * spread:
             return None, None
 
-        normal[1, 1] -= correction
+        normal = corrected
 
         # Stars whose colors differ by no more than their noise, or whose
         # magnitudes are all the same, leave a matrix that is not positive
@@ -1577,7 +1627,15 @@ def _fit_color_relation(
     relation_variance = np.einsum("ij,jk,ik->i", design, inverse * redchi, design)
 
     estimate = design @ coefficients
-    error = np.sqrt((coefficients[1] * color_inst_error) ** 2 + relation_variance)
+    slope = coefficients[1]
+    measurement_variance = (slope * color_inst_error) ** 2
+    if magnitude_term:
+        # The estimate is k + (p + q) first - p second, and
+        # color_inst_error**2 is first_error**2 + second_error**2, so this
+        # makes the sum (p + q)**2 first_error**2 + p**2 second_error**2.
+        q = coefficients[2]
+        measurement_variance += q * (2 * slope + q) * mag_error**2
+    error = np.sqrt(measurement_variance + relation_variance)
 
     return estimate, error
 
@@ -1722,15 +1780,17 @@ def estimate_catalog_colors(
     stars and not for a supernova, so no other pair is substituted when one
     of the two is missing.
 
-    ``color_est_error`` combines three things in quadrature: the
-    uncertainty of the instrumental color scaled by the slope of the
-    relation; the uncertainty of the relation itself at the star's color
-    and magnitude, which grows away from the stars that define it; and
-    ``error_floor``. The uncertainty of the instrumental color combines
-    those of the two bands' means, and each of those is the uncertainty of
-    the mean flux -- the larger of the scatter of the star's own fluxes
-    that night divided by the square root of their number, and what the
-    quoted errors give -- divided by the mean flux. The scatter of the
+    ``color_est_error`` combines in quadrature the uncertainty of each of
+    the star's two band means, scaled by how much the estimate changes
+    with that mean; the uncertainty of the relation itself at the star's
+    color and magnitude, which grows away from the stars that define it;
+    and ``error_floor``. The estimate changes with the second band's mean
+    by the slope of the relation, and with the first band's by the slope
+    plus the magnitude coefficient, if there is a magnitude term. The
+    uncertainty of each band's mean is that of the mean flux -- the larger
+    of the scatter of the star's own fluxes that night divided by the
+    square root of their number, and what the quoted errors give --
+    divided by the mean flux. The scatter of the
     fitted stars about the relation is not added on its own: much of it is
     the catalog's color errors, which say nothing about another star's
     estimate.
