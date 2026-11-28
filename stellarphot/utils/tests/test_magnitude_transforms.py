@@ -5062,13 +5062,14 @@ def test_estimate_catalog_colors_tells_apart_nights_that_reuse_file_names(mocker
     # A camera that starts its file numbering afresh each night gives two
     # nights images with the same file names. Each is still an image of its
     # own, with its own zero point: here the zero points drift in opposite
-    # directions on the two nights, so the two images of one name have
-    # zero points up to 0.4 mag apart. The target is seen in only the last
-    # R and the first I image of each night, so one zero point fit to both
+    # directions on the two nights, so the two R images of one name have
+    # zero points up to 0.8 mag apart and the two I images up to 0.4. The
+    # target is seen in only the last R and the last I image of each night,
+    # whose zero points differ the most, so one zero point fit to both
     # images of a name would put its color off.
     n_images = 3
     file_name = "{band}_{image}.fit"
-    seen = [f"R_{n_images - 1}.fit", "I_0.fit"]
+    seen = [f"R_{n_images - 1}.fit", f"I_{n_images - 1}.fit"]
     nights = [
         _two_band_night(
             night=night, n_images=n_images, drift=drift, file_name=file_name
@@ -5920,11 +5921,14 @@ def test_estimate_catalog_colors_weights_by_quoted_errors(mocker):
     assert (noise_variance > 1.5 * weight_error**2).any()
 
 
-def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(mocker):
+def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(
+    mocker, caplog
+):
     # Every comparison star is blanked in one R image, so its zero point
     # cannot be fit. The target still has a magnitude there, a badly wrong
     # one, and that image is left out of its mean: its color comes from
-    # the three R images left after one more of them is blanked.
+    # the three R images left after one more of them is blanked. The
+    # warning names the image by its file.
     night = _two_band_night(n_images=5)
     observed = night.observed
     comparison = ~_target_rows(observed, night)
@@ -5934,12 +5938,16 @@ def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(mocker
     target_r = np.flatnonzero(_target_rows(observed, night, "R"))
     observed["mag_inst"][target_r[3]] = np.nan
 
-    result = _estimate_colors(mocker, night.catalog, observed)
+    with caplog.at_level(logging.WARNING, logger=_MAGNITUDE_TRANSFORMS_LOGGER):
+        result = _estimate_colors(mocker, night.catalog, observed)
 
     is_target = _target_rows(result, night)
     np.testing.assert_allclose(
         result["color_est"][is_target], night.true_color[-1], rtol=0, atol=1e-6
     )
+    assert any(r.message == "No good data in R_60000_1.fit" for r in caplog.records), [
+        r.message for r in caplog.records
+    ]
 
 
 def test_estimate_catalog_colors_judges_each_night_on_its_own_images(mocker):

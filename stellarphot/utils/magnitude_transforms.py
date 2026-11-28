@@ -1933,7 +1933,7 @@ def estimate_catalog_colors(
                 "error": errors[in_color],
                 "row": np.flatnonzero(in_color),
             }
-        ).group_by(["night", "file"])
+        ).group_by(["file", "night"])
 
         try:
             for band in color_bands:
