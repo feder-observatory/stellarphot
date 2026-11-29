@@ -5236,25 +5236,31 @@ def test_estimate_catalog_colors_averages_fluxes(mocker):
 
 
 @pytest.mark.parametrize(
-    "snrs, min_snr, estimated",
+    "snrs, min_snr, failed, estimated",
     [
-        ((4.0, 4.0, 4.0), 5.0, False),
-        ((6.0, 6.0, 6.0), 5.0, True),
+        ((4.0, 4.0, 4.0), 5.0, 0, False),
+        ((6.0, 6.0, 6.0), 5.0, 0, True),
         # At the limit counts as passing.
-        ((5.0, 5.0, 5.0), 5.0, True),
+        ((5.0, 5.0, 5.0), 5.0, 0, True),
         # The median of the images, not the mean.
-        ((6.0, 6.0, 1.0), 5.0, True),
-        ((6.0, 1.0, 1.0), 5.0, False),
+        ((6.0, 6.0, 1.0), 5.0, 0, True),
+        ((6.0, 1.0, 1.0), 5.0, 0, False),
         # Zero turns the rule off.
-        ((0.5, 0.5, 0.5), 0.0, True),
+        ((0.5, 0.5, 0.5), 0.0, 0, True),
+        # Only the images that enter the mean count: here the last alone,
+        # which decides the other way from the median of all three.
+        ((10.0, 10.0, 2.0), 5.0, 2, False),
+        ((2.0, 2.0, 10.0), 5.0, 2, True),
     ],
 )
 def test_estimate_catalog_colors_needs_enough_signal_to_noise(
-    mocker, snrs, min_snr, estimated
+    mocker, snrs, min_snr, failed, estimated
 ):
     # The target is faint in I only; one band below the limit is enough to
-    # cost it the estimate.
+    # cost it the estimate. The zero point of the first ``failed`` I images
+    # cannot be fit, so those images do not enter the target's mean.
     night = _two_band_night(n_images=3)
+    _fail_zero_point(night, [f"I_60000_{i}.fit" for i in range(failed)])
     _change_target(night, "I", errors=_MAG_PER_FRACTIONAL_FLUX / np.array(snrs))
 
     result = _estimate_colors(mocker, night.catalog, night.observed, min_snr=min_snr)
@@ -5480,37 +5486,6 @@ def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(
     assert any(r.message == "No good data in R_60000_1.fit" for r in caplog.records), [
         r.message for r in caplog.records
     ]
-
-
-@pytest.mark.parametrize(
-    "snrs, estimated",
-    [
-        # The one image that enters the mean is below the limit.
-        ((10.0, 10.0, 2.0), False),
-        # And here it is above it.
-        ((2.0, 2.0, 10.0), True),
-    ],
-)
-def test_estimate_catalog_colors_judges_signal_to_noise_on_the_images_it_averages(
-    mocker, snrs, estimated
-):
-    # The zero point of the first two of three R images cannot be fit, so
-    # only the third enters the target's mean. Its signal-to-noise ratio in
-    # that image alone decides whether it gets an estimate: the median over
-    # all three would decide the other way in both cases.
-    night = _two_band_night(n_images=3)
-    _fail_zero_point(night, ["R_60000_0.fit", "R_60000_1.fit"])
-    _change_target(night, "R", errors=_MAG_PER_FRACTIONAL_FLUX / np.array(snrs))
-
-    result = _estimate_colors(mocker, night.catalog, night.observed, min_snr=5.0)
-
-    is_target = _target_rows(result, night)
-    for column in ("color_est", "color_est_error"):
-        assert np.isfinite(result[column][is_target]).all() == estimated
-        assert np.isnan(result[column][is_target]).all() == (not estimated)
-    assert np.isfinite(result["color_est"][~is_target]).all()
-    if estimated:
-        _assert_colors_recovered(result, night)
 
 
 def test_estimate_catalog_colors_judges_each_night_on_its_own_images(mocker):
