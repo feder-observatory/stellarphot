@@ -1247,7 +1247,7 @@ def _well_measured(in_band, mags, errors, group, n_groups, min_snr):
     ----------
 
     in_band : `numpy.ndarray`
-        Whether each row is in the band.
+        Whether each row is in the band and on an image that is to count.
 
     mags, errors : `numpy.ndarray`
         Instrumental magnitude of each row and its uncertainty.
@@ -1463,8 +1463,9 @@ def estimate_catalog_colors(
     min_snr : float, optional
         Smallest median signal-to-noise ratio for which a star gets an
         estimate, in each of the two bands that night. The median is over
-        the images on which the star has a usable measurement: a finite
-        magnitude and a positive, finite error. Zero turns the limit off.
+        the images that enter the star's mean: those whose zero point could
+        be fit and on which the star has a finite magnitude and a positive,
+        finite error. Zero turns the limit off.
 
     error_floor : float, optional
         Uncertainty, in magnitudes, added in quadrature to every
@@ -1736,11 +1737,10 @@ def estimate_catalog_colors(
                     np.where(in_band, zero_pointed, np.nan), errors, group, n_groups
                 )
             )
-            # Judged on the instrumental magnitudes and their errors, so
-            # an image whose zero point could not be fit still counts
-            # toward the signal-to-noise ratio though not toward the mean.
+            # Judged on the same images as the mean: one whose zero point
+            # could not be fit counts toward neither.
             well_measured &= _well_measured(
-                in_band,
+                in_band & np.isfinite(zero_pointed),
                 mags,
                 errors,
                 group,

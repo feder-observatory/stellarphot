@@ -252,7 +252,7 @@ not biased bright by the noise in the weights. An image on which a star has
 no magnitude, or no positive, finite error, is left out of that star's
 mean, as is an image whose zero point could not be fit. A star gets no
 estimate if, in either band, no image is left or the median signal-to-noise
-ratio of its measurements is below ``min_snr`` (default 5). A star so faint
+ratio of the images that are left is below ``min_snr`` (default 5). A star so faint
 that its net counts are negative on some images has no magnitude on those,
 so its mean comes out too bright and its color wrong, with an error that
 does not show it. A whole night gets no estimates, with a warning, when too

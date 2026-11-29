@@ -5147,6 +5147,17 @@ def _change_target(night, band, offsets=0.0, errors=None):
         night.observed["mag_error"][rows] = errors
 
 
+def _fail_zero_point(night, files):
+    """
+    Blank every comparison star of a synthetic night in the images named, so
+    that no zero point can be fit to them. The target keeps its magnitudes
+    there.
+    """
+    observed = night.observed
+    comparison = ~_target_rows(observed, night)
+    observed["mag_inst"][comparison & np.isin(observed["file"], files)] = np.nan
+
+
 def test_night_means_averages_fluxes_and_takes_the_larger_error():
     # Group 0's images scatter far more than their errors say, so its error
     # comes from the scatter; group 1's agree better than their errors say,
@@ -5452,10 +5463,9 @@ def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(
     # the three R images left after one more of them is blanked. The
     # warning names the image by its file.
     night = _two_band_night(n_images=5)
+    _fail_zero_point(night, ["R_60000_1.fit"])
     observed = night.observed
-    comparison = ~_target_rows(observed, night)
     failed = observed["file"] == "R_60000_1.fit"
-    observed["mag_inst"][comparison & failed] = np.nan
     observed["mag_inst"][_target_rows(observed, night, "R") & failed] -= 3
     target_r = np.flatnonzero(_target_rows(observed, night, "R"))
     observed["mag_inst"][target_r[3]] = np.nan
@@ -5470,6 +5480,37 @@ def test_estimate_catalog_colors_ignores_an_image_whose_zero_point_failed(
     assert any(r.message == "No good data in R_60000_1.fit" for r in caplog.records), [
         r.message for r in caplog.records
     ]
+
+
+@pytest.mark.parametrize(
+    "snrs, estimated",
+    [
+        # The one image that enters the mean is below the limit.
+        ((10.0, 10.0, 2.0), False),
+        # And here it is above it.
+        ((2.0, 2.0, 10.0), True),
+    ],
+)
+def test_estimate_catalog_colors_judges_signal_to_noise_on_the_images_it_averages(
+    mocker, snrs, estimated
+):
+    # The zero point of the first two of three R images cannot be fit, so
+    # only the third enters the target's mean. Its signal-to-noise ratio in
+    # that image alone decides whether it gets an estimate: the median over
+    # all three would decide the other way in both cases.
+    night = _two_band_night(n_images=3)
+    _fail_zero_point(night, ["R_60000_0.fit", "R_60000_1.fit"])
+    _change_target(night, "R", errors=_MAG_PER_FRACTIONAL_FLUX / np.array(snrs))
+
+    result = _estimate_colors(mocker, night.catalog, night.observed, min_snr=5.0)
+
+    is_target = _target_rows(result, night)
+    for column in ("color_est", "color_est_error"):
+        assert np.isfinite(result[column][is_target]).all() == estimated
+        assert np.isnan(result[column][is_target]).all() == (not estimated)
+    assert np.isfinite(result["color_est"][~is_target]).all()
+    if estimated:
+        _assert_colors_recovered(result, night)
 
 
 def test_estimate_catalog_colors_judges_each_night_on_its_own_images(mocker):
