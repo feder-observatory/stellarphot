@@ -202,6 +202,10 @@ Other Changes and Additions
   a star is clicked, since the click sets ``fwhm_estimate``; a line beside the
   save button says so. The aperture box now starts in variable-aperture mode.
   The ``PhotometryApertures`` model default is unchanged. [#777]
++ The default ``gap`` for variable-aperture photometry is now 1.25 times the
+  measured FWHM instead of 2.0, which puts the sky annulus closer to each
+  star. Settings that already store a ``gap`` keep it; new settings, and
+  format-1 files whose ``gap`` is reset on load, get 1.25. [#777]
 
 Bug Fixes
 ^^^^^^^^^

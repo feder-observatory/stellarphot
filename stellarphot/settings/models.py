@@ -77,8 +77,10 @@ PHOTOMETRY_SETTINGS_FORMAT_VERSION = 2
 # Defaults for PhotometryApertures when variable_aperture is True, i.e. when
 # radius, gap and annulus_width are multiples of the per-image measured FWHM
 # rather than pixels. The fixed-mode (pixel) defaults are the field defaults
-# on PhotometryApertures.
-VARIABLE_APERTURE_DEFAULTS = dict(radius=1.5, gap=2.0, annulus_width=1.5)
+# on PhotometryApertures. The gap is a compromise: wide enough that little of
+# a star's own light falls in its sky annulus, narrow enough to keep the
+# annulus from reaching further into neighboring stars than it has to.
+VARIABLE_APERTURE_DEFAULTS = dict(radius=1.5, gap=1.25, annulus_width=1.5)
 
 
 class NewerFormatError(Exception):

@@ -9,7 +9,7 @@ in each image. The aperture radius, gap between aperture and sky annulus, and
 annulus width are all interpreted as multiples of the per-image FWHM, estimated
 from the stars in that image at photometry time (by
 `~stellarphot.photometry.fast_fwhm_from_image`). The default values are
-``radius=1.5``, ``gap=2.0``, and ``annulus_width=1.5`` (all in FWHM units).
+``radius=1.5``, ``gap=1.25``, and ``annulus_width=1.5`` (all in FWHM units).
 This keeps a consistent fraction of each star's light inside the aperture and
 maintains proper sky-annulus geometry when seeing varies across a night. Only
 the ``fwhm_estimate`` setting is always in pixels; it seeds the per-image FWHM
