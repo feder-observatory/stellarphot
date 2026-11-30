@@ -72,6 +72,9 @@ Other Changes and Additions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 + The "Calibrate magnitudes" notebook now picks the photometry file with a
   file chooser instead of a file name typed into a cell. [#741]
++ The "Calibrate magnitudes" notebook now sets ``calibrate_unmatched=True``,
+  so a target the catalog does not hold, such as a supernova, is calibrated
+  with its estimated color without editing the notebook. [#778]
 + A ``profile`` pixi environment (the default environment plus ``pyinstrument``,
   ``py-spy``, ``line_profiler`` and ``snakeviz``) is available for profiling
   photometry runs. [#733]
