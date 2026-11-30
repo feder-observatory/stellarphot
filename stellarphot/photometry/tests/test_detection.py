@@ -64,6 +64,33 @@ def test_compute_fwhm_with_missing_data(mask_by_nan):
     assert np.allclose(fwhm_x, expected_fwhm, rtol=1e-2)
 
 
+@pytest.mark.filterwarnings("ignore:Input data contains non-finite values")
+def test_compute_fwhm_profile_with_no_data_in_the_profile():
+    # Regression test for #736: NaNs covering every pixel within the largest
+    # radius of the profile, but not the whole cutout, left the profile with
+    # no data, and photutils raised an error when asked to fit it. With an
+    # estimate of 1 pixel the cutout is 5 x 5 and the profile reaches 2
+    # pixels, so a NaN disk of radius 2.5 pixels leaves only the corners.
+    fake_image = FakeImage(seed=SEED)
+    sources = fake_image.sources
+    image = fake_image.image.copy()
+    y, x = np.indices(image.shape)
+    from_first_source = np.hypot(x - sources["x_mean"][0], y - sources["y_mean"][0])
+    image[from_first_source <= 2.5] = np.nan
+
+    fwhm_x, fwhm_y = compute_fwhm(
+        image,
+        sources,
+        fwhm_estimate=1.0,
+        x_column="x_mean",
+        y_column="y_mean",
+        fit_method=FwhmMethods.PROFILE,
+    )
+
+    assert np.isnan(fwhm_x[0]) and np.isnan(fwhm_y[0])
+    assert np.isfinite(fwhm_x[1:]).all() and np.isfinite(fwhm_y[1:]).all()
+
+
 def test_compute_fwhm_peak_memory_is_small_compared_to_image():
     # Regression test: compute_fwhm used to subtract the per-source sky from
     # the whole image before taking the cutout, so every source allocated a

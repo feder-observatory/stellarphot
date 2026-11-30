@@ -171,7 +171,14 @@ def compute_fwhm(
             case FwhmMethods.PROFILE:
                 radii = np.arange(int(3 * fwhm_estimate))
                 profile = RadialProfile(cutout.data, cutout_xy, radii)
-                fwhm = profile.gaussian_fwhm
+                # A source whose pixels within the largest radius are all
+                # NaN (e.g. a saturated core, see #736) has no profile to
+                # fit, and photutils raises an error when asked to fit it,
+                # so record NaN instead.
+                if np.isfinite(profile.profile).any():
+                    fwhm = profile.gaussian_fwhm
+                else:
+                    fwhm = np.nan
                 fwhm_x.append(fwhm)
                 fwhm_y.append(fwhm)
             case _:
