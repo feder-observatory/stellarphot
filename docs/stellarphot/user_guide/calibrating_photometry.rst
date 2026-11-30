@@ -226,8 +226,48 @@ Notes explain why the fit's own, tighter limit is not a keyword.
 
 A target the catalog does not hold at all -- a supernova, say -- is NaN for
 the same reason, and no ``match_radius`` will find it. Pass
-``calibrate_unmatched=True`` to give it a ``mag_cal`` anyway. That works only
-when no color term (``c`` or ``d``) is being fit, and the default ``vary``
-fits ``c``, so the color term has to be turned off in the same call::
+``calibrate_unmatched=True`` to give it a ``mag_cal`` anyway. On its own
+that works only when no color term (``c`` or ``d``) is being fit, and the
+default ``vary`` fits ``c``, so the color term has to be turned off in the
+same call::
 
     transform_to_catalog(..., vary=("a", "z"), calibrate_unmatched=True)
+
+To keep the color term, the color can be estimated from the observations
+instead. Before transforming any passband, call
+:func:`~stellarphot.utils.magnitude_transforms.estimate_catalog_colors` on
+the table holding all of them. It adds a ``color_est`` column: for each
+star, each night, the catalog-system color implied by the star's own
+instrumental magnitudes in the two bands of the color. Then pass
+``color_fallback_column="color_est"`` to each
+:func:`~stellarphot.utils.magnitude_transforms.transform_to_catalog` call.
+The estimate is used only for stars the catalog has no color for and never
+enters the fit, and its uncertainty is carried into ``mag_cal_error``. A star
+needs observations in both bands of the color on the same night to get one;
+the bundled notebook does all of this when a color term is in ``vary``.
+
+Each band's magnitude for the night is that of the star's mean flux over
+the night's images, which, unlike an error-weighted mean of magnitudes, is
+not biased bright by the noise in the weights. An image on which a star has
+no magnitude, or no positive, finite error, is left out of that star's
+mean, as is an image whose zero point could not be fit. A star gets no
+estimate if, in either band, no image is left or the median signal-to-noise
+ratio of the images that are left is below ``min_snr`` (default 5). A star so faint
+that its net counts are negative on some images has no magnitude on those,
+so its mean comes out too bright and its color wrong, with an error that
+does not show it. A whole night gets no estimates, with a warning, when too
+few of its stars have catalog colors or when those stars are too alike in
+color. ``color_est_error`` comes from the scatter of the star's own images,
+or their quoted errors when larger, and the uncertainty of the fitted
+relation. It leaves out errors that are the same on every image, such as
+flat-field errors and light from neighbours; ``error_floor`` adds a value in
+quadrature for those. No one value suits every star, so the default is zero.
+On the Feder camera, in one crowded field over three nights, bright stars
+(V < 14) without close neighbours needed a B-V floor of about 0.008 if the
+catalog had a color for them and about 0.011 if it did not. At V 14 to 15,
+stars without a catalog color -- the stars an estimate is for -- needed about
+0.030, from about 0.007 for those with the least light from neighbours to
+about 0.040 for those with the most; fainter than that no stable value could
+be measured. For a star with others in or near its sky annulus no floor makes
+the error right, and the color itself should not be trusted. The error says
+nothing about how far a supernova sits from the relation stars follow.
