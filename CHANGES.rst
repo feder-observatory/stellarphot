@@ -198,6 +198,10 @@ Other Changes and Additions
 + ``fast_fwhm_from_image()`` now estimates the sky it subtracts before the
   FWHM fits from the median of a regular subsample of the pixels instead of
   every pixel. [#729]
++ In the seeing-profile notebook the aperture settings cannot be saved until
+  a star is clicked, since the click sets ``fwhm_estimate``; a line beside the
+  save button says so. The aperture box now starts in variable-aperture mode.
+  The ``PhotometryApertures`` model default is unchanged. [#777]
 
 Bug Fixes
 ^^^^^^^^^
