@@ -822,6 +822,13 @@ class TestPhotometryApertureSettings:
         for key, value in VARIABLE_APERTURE_DEFAULTS.items():
             assert getattr(ap_set, key) == value
 
+    def test_variable_aperture_default_values(self):
+        # Pin the variable-mode defaults themselves; the other tests only
+        # compare against whatever VARIABLE_APERTURE_DEFAULTS holds.
+        assert VARIABLE_APERTURE_DEFAULTS == dict(
+            radius=1.5, gap=1.25, annulus_width=1.5
+        )
+
     def test_variable_aperture_defaults_not_injected_when_present(self):
         # Values the caller supplies are never overridden by the
         # variable-mode defaults.
