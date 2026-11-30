@@ -32,6 +32,8 @@ DESC_STYLE = {"description_width": "initial"}
 AP_SETTING_NEEDS_SAVE = "❗️"
 AP_SETTING_SAVED = "✅"
 DEFAULT_SAVE_TITLE = "Save aperture and camera"
+NEEDS_STAR_CLICK_MESSAGE = "Click a star to measure its width before saving."
+_NEEDS_STAR_CLICK_HTML = f"<b>{NEEDS_STAR_CLICK_MESSAGE}</b>"
 
 
 class SeeingProfileWidget:
@@ -161,6 +163,12 @@ class SeeingProfileWidget:
 
         self.ap_title = ipw.HTML(value=self._format_title(DEFAULT_SAVE_TITLE))
         self.aperture_settings = ui_generator(PhotometryApertures)
+        # Start in variable-aperture mode. Setting the value directly is a
+        # programmatic load, so it neither swaps in defaults nor marks the
+        # settings as changed.
+        self.aperture_settings.value = PhotometryApertures(
+            variable_aperture=True
+        ).model_dump()
         self.aperture_settings.show_savebuttonbar = True
         self.aperture_settings.savebuttonbar.fns_onsave_add_action(self.save)
 
@@ -213,6 +221,7 @@ class SeeingProfileWidget:
         self.exposure = 0
         self._set_observers()
         self.aperture_settings.description = ""
+        self._block_save_until_star_clicked()
 
     @property
     def camera(self):
@@ -242,7 +251,16 @@ class SeeingProfileWidget:
     def save(self):
         """
         Save all of the settings we have to a partial settings file.
+
+        Notes
+        -----
+        Nothing is saved until a star has been clicked, because the click is
+        the only way to set ``fwhm_estimate``.
         """
+        if self.rad_prof is None:
+            self._block_save_until_star_clicked()
+            return
+
         self.photometry_settings.save(
             PartialPhotometrySettings(
                 photometry_apertures=self.aperture_settings.value, camera=self.camera
@@ -255,6 +273,24 @@ class SeeingProfileWidget:
         self.aperture_settings.savebuttonbar.unsaved_changes = False
         # Update the save box title to reflect the save
         self._set_save_box_title("")
+
+    def _block_save_until_star_clicked(self, change=None):  # noqa: ARG002
+        """
+        Until a star has been clicked, keep the save button disabled and the
+        reason shown beside it.
+
+        Notes
+        -----
+        This observes the save button's ``disabled`` trait and the save bar's
+        message, so it undoes whatever else enables the button (the handlers
+        added in ``ui_generator``) or replaces the message (the save bar's
+        revert button).
+        """
+        if self.rad_prof is not None:
+            return
+        save_bar = self.aperture_settings.savebuttonbar
+        save_bar.bn_save.disabled = True
+        save_bar.message.value = _NEEDS_STAR_CLICK_HTML
 
     def _format_title(self, title):
         """
@@ -335,6 +371,10 @@ class SeeingProfileWidget:
         self.fits_file.file_chooser.observe(self._update_file, names="_value")
 
         self.aperture_settings.observe(self._set_save_box_title, "_value")
+
+        save_bar = self.aperture_settings.savebuttonbar
+        save_bar.bn_save.observe(self._block_save_until_star_clicked, "disabled")
+        save_bar.message.observe(self._block_save_until_star_clicked, "value")
 
         if self.save_toggle:
             self.save_toggle.observe(self._save_toggle_action, names="value")
@@ -504,6 +544,14 @@ class SeeingProfileWidget:
         # Update the value last so that the unsaved state is properly set when
         # the value is updated.
         self._update_ap_settings(ap_settings.model_dump())
+
+        # The first click lifts the block on saving. Enable the button
+        # directly: if a field was edited before the click, unsaved_changes
+        # and is_valid were already True, so no observer enables it.
+        save_bar = self.aperture_settings.savebuttonbar
+        if save_bar.message.value == _NEEDS_STAR_CLICK_HTML:
+            save_bar.message.value = ""
+        save_bar.bn_save.disabled = False
 
         self._update_plots()
 

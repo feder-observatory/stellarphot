@@ -26,7 +26,10 @@ seeing changes and centroiding errors. For absolute or all-sky photometry,
 either use a much larger aperture or apply an aperture correction derived
 from a growth curve (see, e.g., Howell's *Handbook of CCD Astronomy*).
 
-To enable variable-aperture photometry, check the ``variable_aperture`` box in
-the aperture settings shown by the seeing-profile widget, or set
+The aperture settings shown by the seeing-profile widget start with the
+``variable_aperture`` box checked; uncheck it for fixed apertures in pixels.
+The widget's save button stays disabled until you click a star, because the
+click is what measures ``fwhm_estimate``. In code, set
 ``variable_aperture=True`` in your
-`~stellarphot.settings.PhotometryApertures` settings.
+`~stellarphot.settings.PhotometryApertures` settings; the model's default is
+``False``.

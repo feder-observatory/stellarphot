@@ -1,6 +1,7 @@
 from copy import deepcopy
 
 import ipywidgets as ipw
+import numpy as np
 import pytest
 from astropy.nddata import CCDData
 from photutils.datasets import make_noise_image
@@ -11,6 +12,7 @@ from stellarphot.gui import (
 from stellarphot.gui.seeing_profile_functions import (
     AP_SETTING_NEEDS_SAVE,
     AP_SETTING_SAVED,
+    NEEDS_STAR_CLICK_MESSAGE,
 )
 from stellarphot.photometry.tests.fake_image import make_gaussian_sources_image
 from stellarphot.photometry.tests.test_profiles import RANDOM_SEED, SHAPE
@@ -24,7 +26,6 @@ from stellarphot.settings import (
 from stellarphot.settings.constants import (
     TEST_CAMERA_VALUES,
 )
-from stellarphot.settings.models import VARIABLE_APERTURE_DEFAULTS
 
 TEST_CAMERA_VALUES = deepcopy(TEST_CAMERA_VALUES)
 
@@ -39,6 +40,43 @@ def make_click_event(x, y):
     Make a bqplot mouse-click payload like the one the front end sends.
     """
     return {"event": "click", "domain": {"x": x, "y": y}}
+
+
+def load_test_image(profile_widget, tmp_path, stars=None):
+    """
+    Write an image of ``stars`` (only noise if ``stars`` is None) to
+    ``test.fits`` and load it into the widget.
+    """
+    if stars is None:
+        image = make_noise_image(SHAPE, mean=10, stddev=1, seed=RANDOM_SEED)
+    else:
+        image = make_gaussian_sources_image(SHAPE, stars) + make_noise_image(
+            SHAPE, mean=10, stddev=100, seed=RANDOM_SEED
+        )
+    ccd = CCDData(image, unit="adu")
+    ccd.header["exposure"] = 30.0
+    ccd.header["object"] = "test"
+    ccd.write(tmp_path / "test.fits")
+
+    profile_widget.fits_file.set_file("test.fits", tmp_path)
+    profile_widget.load_fits()
+
+
+def click(profile_widget, x, y):
+    """
+    Send the widget the message the bqplot front end sends for a click.
+    """
+    profile_widget._on_click_message(
+        profile_widget.iw._astro_im.interaction, make_click_event(x, y), []
+    )
+
+
+def click_first_star(profile_widget, tmp_path, stars):
+    """
+    Load an image of ``stars`` and click the first one.
+    """
+    load_test_image(profile_widget, tmp_path, stars)
+    click(profile_widget, stars["x_mean"][0], stars["y_mean"][0])
 
 
 def test_seeing_profile_object_creation():
@@ -67,46 +105,28 @@ def test_seeing_profile_properties(tmp_path, profile_stars):
         camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
     )
 
-    # Make a fits file
-    image = make_gaussian_sources_image(SHAPE, profile_stars) + make_noise_image(
-        SHAPE, mean=10, stddev=100, seed=RANDOM_SEED
-    )
+    # The widget starts in variable-aperture mode, with that mode's defaults,
+    # and without claiming there are unsaved changes.
+    variable_defaults = PhotometryApertures(variable_aperture=True).model_dump()
+    assert profile_widget.aperture_settings.value == variable_defaults
+    assert not profile_widget.aperture_settings.savebuttonbar.unsaved_changes
+    assert AP_SETTING_NEEDS_SAVE not in profile_widget.ap_title.value
 
-    ccd = CCDData(image, unit="adu")
-    ccd.header["exposure"] = 30.0
-    ccd.header["object"] = "test"
-    file_name = tmp_path / "test.fits"
-    ccd.write(file_name)
-
-    # Load the file
-    profile_widget.fits_file.set_file("test.fits", tmp_path)
-    profile_widget.load_fits()
+    click_first_star(profile_widget, tmp_path, profile_stars)
 
     # Check that a couple of properties are set correctly
     assert profile_widget.object_name == "test"
     assert profile_widget.exposure == 30.0
 
-    # Check that the photometry apertures have defaulted to the
-    # default values in the model.
-    assert profile_widget.aperture_settings.value == PhotometryApertures().model_dump()
-
-    star_loc_x, star_loc_y = profile_stars["x_mean"][0], profile_stars["y_mean"][0]
-    # Simulate a click by sending the same message the bqplot front end
-    # would send to the production click dispatcher.
-    profile_widget._on_click_message(
-        profile_widget.iw._astro_im.interaction,
-        make_click_event(star_loc_x, star_loc_y),
-        [],
-    )
-
     # The FWHM should be close to 9.6
-    assert 9 < profile_widget.aperture_settings.value["fwhm_estimate"] < 10
+    ap_value = profile_widget.aperture_settings.value
+    assert 9 < ap_value["fwhm_estimate"] < 10
 
-    # variable_aperture defaults to False, so the click should leave it
-    # False and use the fixed-pixel gap/annulus_width, not clobber it.
-    assert profile_widget.aperture_settings.value["variable_aperture"] is False
-    assert profile_widget.aperture_settings.value["gap"] == 5
-    assert profile_widget.aperture_settings.value["annulus_width"] == 15
+    # The click keeps variable-aperture mode and its defaults (multiples of
+    # the FWHM). See #654.
+    assert ap_value["variable_aperture"] is True
+    for name in ["radius", "gap", "annulus_width"]:
+        assert ap_value[name] == variable_defaults[name]
 
     # The click also marks the star. The style must be set explicitly:
     # the astro-image-display-api default size is 5, half the size this
@@ -118,7 +138,7 @@ def test_seeing_profile_properties(tmp_path, profile_stars):
 
     # Get a copy of the current aperture settings
     phot_aps = dict(profile_widget.aperture_settings.value)
-    new_radius = phot_aps["radius"] - 2
+    new_radius = phot_aps["radius"] + 0.5
     # Change the radius by directly setting the value of the widget that holds
     # the value. That ends up being nested fairly deeply...
     profile_widget.aperture_settings.di_widgets["radius"].value = new_radius
@@ -130,43 +150,26 @@ def test_seeing_profile_properties(tmp_path, profile_stars):
 
 # Clicking a star calls plt.show(), which warns on the non-interactive backend.
 @pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
-def test_seeing_profile_click_variable_aperture(tmp_path, profile_stars):
-    # When variable_aperture is checked before a star click, the click should
-    # keep it True and fill radius/gap/annulus_width with the variable-mode
-    # defaults (multiples of FWHM), not the fixed-pixel values. See #654.
+def test_seeing_profile_click_fixed_aperture(tmp_path, profile_stars):
+    # When the variable_aperture box is unchecked before a star click, the
+    # click should keep it unchecked and set the radius to 1.5 times the FWHM
+    # in pixels, with the fixed-pixel gap and annulus width.
     profile_widget = spf.SeeingProfileWidget(
         camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
     )
 
-    image = make_gaussian_sources_image(SHAPE, profile_stars) + make_noise_image(
-        SHAPE, mean=10, stddev=100, seed=RANDOM_SEED
-    )
+    # Uncheck the variable_aperture box, as a user would, before clicking.
+    profile_widget.aperture_settings.di_widgets["variable_aperture"].value = False
 
-    ccd = CCDData(image, unit="adu")
-    ccd.header["exposure"] = 30.0
-    ccd.header["object"] = "test"
-    file_name = tmp_path / "test.fits"
-    ccd.write(file_name)
-
-    profile_widget.fits_file.set_file("test.fits", tmp_path)
-    profile_widget.load_fits()
-
-    # Check the variable_aperture box, as a user would, before clicking a star.
-    profile_widget.aperture_settings.di_widgets["variable_aperture"].value = True
-
-    star_loc_x, star_loc_y = profile_stars["x_mean"][0], profile_stars["y_mean"][0]
-    profile_widget._on_click_message(
-        profile_widget.iw._astro_im.interaction,
-        make_click_event(star_loc_x, star_loc_y),
-        [],
-    )
+    click_first_star(profile_widget, tmp_path, profile_stars)
 
     ap_value = profile_widget.aperture_settings.value
-    assert ap_value["variable_aperture"] is True
-    assert ap_value["radius"] == VARIABLE_APERTURE_DEFAULTS["radius"]
-    assert ap_value["gap"] == VARIABLE_APERTURE_DEFAULTS["gap"]
-    assert ap_value["annulus_width"] == VARIABLE_APERTURE_DEFAULTS["annulus_width"]
-    assert ap_value["fwhm_estimate"] == profile_widget.rad_prof.FWHM
+    fwhm = profile_widget.rad_prof.FWHM
+    assert ap_value["variable_aperture"] is False
+    assert ap_value["radius"] == np.round(1.5 * fwhm, 0)
+    assert ap_value["gap"] == 5
+    assert ap_value["annulus_width"] == 15
+    assert ap_value["fwhm_estimate"] == fwhm
 
 
 def test_load_fits_logs_matched_exposure_keyword(caplog, tmp_path):
@@ -198,7 +201,9 @@ def test_load_fits_logs_matched_exposure_keyword(caplog, tmp_path):
     assert any("EXPTIME" in message for message in matches)
 
 
-def test_seeing_profile_save_apertures(tmp_path):
+# Clicking a star calls plt.show(), which warns on the non-interactive backend.
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_seeing_profile_save_apertures(tmp_path, profile_stars):
     # Make sure that saving partial photometery settings works
     phot_settings = PhotometryWorkingDirSettings()
 
@@ -209,17 +214,23 @@ def test_seeing_profile_save_apertures(tmp_path):
     profile_widget = spf.SeeingProfileWidget(
         camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
     )
+    click_first_star(profile_widget, tmp_path, profile_stars)
 
     profile_widget.save()
     assert not profile_widget.aperture_settings.savebuttonbar.unsaved_changes
 
     settings = phot_settings.load()
     assert settings.camera == Camera(**TEST_CAMERA_VALUES)
-    # Nothing was clicked, so the widget saves the model's field defaults.
-    assert settings.photometry_apertures == PhotometryApertures()
+    assert settings.photometry_apertures == PhotometryApertures(
+        **profile_widget.aperture_settings.value
+    )
 
 
-def test_seeing_profile_save_writes_widget_radius_to_settings_file(tmp_path):
+# Clicking a star calls plt.show(), which warns on the non-interactive backend.
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_seeing_profile_save_writes_widget_radius_to_settings_file(
+    tmp_path, profile_stars
+):
     # Combines test_seeing_profile_save_apertures (save() then load() the
     # settings file) with the radius-widget change in
     # test_seeing_profile_save_box_title (setting di_widgets["radius"].value
@@ -229,6 +240,7 @@ def test_seeing_profile_save_writes_widget_radius_to_settings_file(tmp_path):
     profile_widget = spf.SeeingProfileWidget(
         camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
     )
+    click_first_star(profile_widget, tmp_path, profile_stars)
 
     new_radius = profile_widget.aperture_settings.value["radius"] + 5
     profile_widget.aperture_settings.di_widgets["radius"].value = new_radius
@@ -239,12 +251,15 @@ def test_seeing_profile_save_writes_widget_radius_to_settings_file(tmp_path):
     assert settings.photometry_apertures.radius == new_radius
 
 
-def test_seeing_profile_save_box_title(tmp_path):
+# Clicking a star calls plt.show(), which warns on the non-interactive backend.
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_seeing_profile_save_box_title(tmp_path, profile_stars):
     # Save box title ends with different characters depending on whether values
     # need to be saved.
     profile_widget = spf.SeeingProfileWidget(
         camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
     )
+    click_first_star(profile_widget, tmp_path, profile_stars)
     profile_widget.aperture_settings.di_widgets["radius"].value = 3
 
     assert profile_widget.aperture_settings.savebuttonbar.unsaved_changes
@@ -252,6 +267,53 @@ def test_seeing_profile_save_box_title(tmp_path):
 
     profile_widget.save()
     assert AP_SETTING_SAVED in profile_widget.ap_title.value
+
+
+def test_seeing_profile_save_disabled_until_star_clicked(tmp_path):
+    # The width estimate can only be set by clicking a star, and its default
+    # is far too small for real images, so saving waits for a click. Editing
+    # a value or toggling the variable_aperture box must not enable saving.
+    profile_widget = spf.SeeingProfileWidget(
+        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
+    )
+    save_bar = profile_widget.aperture_settings.savebuttonbar
+    assert save_bar.bn_save.disabled
+    assert NEEDS_STAR_CLICK_MESSAGE in save_bar.message.value
+
+    profile_widget.aperture_settings.di_widgets["radius"].value = 2.5
+    profile_widget.aperture_settings.di_widgets["variable_aperture"].value = False
+    assert save_bar.unsaved_changes
+    assert save_bar.bn_save.disabled
+    assert NEEDS_STAR_CLICK_MESSAGE in save_bar.message.value
+
+
+def test_seeing_profile_save_before_star_click_writes_nothing(tmp_path):
+    profile_widget = spf.SeeingProfileWidget(
+        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
+    )
+    profile_widget.save()
+
+    with pytest.raises(ValueError, match="does not exist"):
+        PhotometryWorkingDirSettings().load()
+    message = profile_widget.aperture_settings.savebuttonbar.message.value
+    assert NEEDS_STAR_CLICK_MESSAGE in message
+
+
+# Clicking a star calls plt.show(), which warns on the non-interactive backend.
+@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
+def test_seeing_profile_star_click_enables_save(tmp_path, profile_stars):
+    profile_widget = spf.SeeingProfileWidget(
+        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
+    )
+    # An edit before the click leaves unsaved_changes already set, so the
+    # click itself does not change it.
+    profile_widget.aperture_settings.di_widgets["radius"].value = 2.5
+
+    click_first_star(profile_widget, tmp_path, profile_stars)
+
+    save_bar = profile_widget.aperture_settings.savebuttonbar
+    assert not save_bar.bn_save.disabled
+    assert NEEDS_STAR_CLICK_MESSAGE not in save_bar.message.value
 
 
 # Clicking a star calls plt.show(), which warns on the non-interactive backend.
@@ -262,28 +324,14 @@ def test_seeing_profile_error_messages_no_star(tmp_path, capsys):
     profile_widget = spf.SeeingProfileWidget(
         camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
     )
-    # Make a fits file with no stars
-    image = make_noise_image(SHAPE, mean=10, stddev=1, seed=RANDOM_SEED)
-
-    ccd = CCDData(image, unit="adu")
-    ccd.header["exposure"] = 30.0
-    ccd.header["object"] = "test"
-    file_name = tmp_path / "test.fits"
-    ccd.write(file_name)
-
-    # Load the file
-    profile_widget.fits_file.set_file("test.fits", tmp_path)
-    profile_widget.load_fits()
+    # An image with no stars
+    load_test_image(profile_widget, tmp_path)
 
     star_loc_x, star_loc_y = SHAPE[0] // 2, SHAPE[1] // 2
     assert len(profile_widget.error_console.outputs) == 0
 
     # Clicking once should generate an error...
-    profile_widget._on_click_message(
-        profile_widget.iw._astro_im.interaction,
-        make_click_event(star_loc_x, star_loc_y),
-        [],
-    )
+    click(profile_widget, star_loc_x, star_loc_y)
     assert len(profile_widget.error_console.outputs) == 1
     assert (
         "No star found at this location"
@@ -291,12 +339,11 @@ def test_seeing_profile_error_messages_no_star(tmp_path, capsys):
     )
 
     # Clicking a second time should also just have one error
-    profile_widget._on_click_message(
-        profile_widget.iw._astro_im.interaction,
-        make_click_event(star_loc_x, star_loc_y),
-        [],
-    )
+    click(profile_widget, star_loc_x, star_loc_y)
     assert len(profile_widget.error_console.outputs) == 1
+
+    # With no star found there is still nothing to save.
+    assert profile_widget.aperture_settings.savebuttonbar.bn_save.disabled
 
     # The message reaches the user through error_console only; it should
     # not also be printed to stdout. (Other widgets write terminal control
@@ -310,18 +357,7 @@ def test_click_dispatcher_ignores_non_click_events(tmp_path, profile_stars):
     profile_widget = spf.SeeingProfileWidget(
         camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
     )
-
-    image = make_gaussian_sources_image(SHAPE, profile_stars) + make_noise_image(
-        SHAPE, mean=10, stddev=100, seed=RANDOM_SEED
-    )
-    ccd = CCDData(image, unit="adu")
-    ccd.header["exposure"] = 30.0
-    ccd.header["object"] = "test"
-    file_name = tmp_path / "test.fits"
-    ccd.write(file_name)
-
-    profile_widget.fits_file.set_file("test.fits", tmp_path)
-    profile_widget.load_fits()
+    load_test_image(profile_widget, tmp_path, profile_stars)
 
     star_loc_x, star_loc_y = profile_stars["x_mean"][0], profile_stars["y_mean"][0]
     profile_widget._on_click_message(
