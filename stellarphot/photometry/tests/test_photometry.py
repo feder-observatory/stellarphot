@@ -166,6 +166,34 @@ class TestAperturePhotometry:
 
         return SourceListData(input_data=sources, colname_map=None)
 
+    def _saturate_first_source(self, tmp_path, photometry_settings, is_saturated):
+        """
+        Write the fake image with part of its first source saturated, and a
+        source list for it that the settings are then pointed at.
+
+        ``is_saturated`` is given the x and y offset of every pixel from the
+        center of the first source and returns the pixels to saturate.
+        Returns the image file and that source's source list row.
+        """
+        fake_CCDimage = deepcopy(FAKE_CCD_IMAGE)
+        source_list = self.create_source_list()
+        source_list_file = tmp_path / "source_list.ecsv"
+        source_list.write(source_list_file, overwrite=True)
+        photometry_settings.source_location_settings.source_list_file = str(
+            source_list_file
+        )
+
+        saturated_source = source_list[0]
+        y, x = np.indices(fake_CCDimage.data.shape)
+        dx = x - saturated_source["xcenter"].value
+        dy = y - saturated_source["ycenter"].value
+        max_adu = photometry_settings.camera.max_data_value.value
+        fake_CCDimage.data[is_saturated(dx, dy)] = 2 * max_adu
+
+        image_file = tmp_path / "fake_image.fits"
+        fake_CCDimage.write(image_file, overwrite=True)
+        return image_file, saturated_source
+
     @staticmethod
     def list_of_fakes(num_files):
         # Generate fake CCDData objects for use in photometry_on_directory tests
@@ -502,26 +530,13 @@ class TestAperturePhotometry:
         # saturated pixels in its aperture should be explicitly flagged and
         # have its aperture_net_cnts set to NaN, while the photometry of the
         # other sources is unaffected.
-        fake_CCDimage = deepcopy(FAKE_CCD_IMAGE)
-        source_list = self.create_source_list()
-        source_list_file = tmp_path / "source_list.ecsv"
-        source_list.write(source_list_file, overwrite=True)
-
-        max_adu = photometry_settings_for_test.camera.max_data_value.value
-
-        # Saturate a few pixels at the center of the first source, i.e. well
-        # inside its photometry aperture.
-        saturated_source = source_list[0]
-        x_sat = int(saturated_source["xcenter"].value)
-        y_sat = int(saturated_source["ycenter"].value)
-        fake_CCDimage.data[y_sat : y_sat + 2, x_sat : x_sat + 2] = 2 * max_adu
-
-        photometry_settings_for_test.source_location_settings.source_list_file = str(
-            source_list_file
+        # Saturate the four pixels around the center of the first source,
+        # i.e. well inside its photometry aperture.
+        image_file, saturated_source = self._saturate_first_source(
+            tmp_path,
+            photometry_settings_for_test,
+            lambda dx, dy: (abs(dx) < 1) & (abs(dy) < 1),
         )
-
-        image_file = tmp_path / "fake_image.fits"
-        fake_CCDimage.write(image_file, overwrite=True)
 
         # Also do photometry on the image without saturated pixels for
         # comparison.
@@ -559,33 +574,14 @@ class TestAperturePhotometry:
         # reached CircularAperture. Instead, the source position should fall
         # back to the WCS-derived position and the source should be flagged
         # as saturated.
-        fake_CCDimage = deepcopy(FAKE_CCD_IMAGE)
-        source_list = self.create_source_list()
-        source_list_file = tmp_path / "source_list.ecsv"
-        source_list.write(source_list_file, overwrite=True)
-
-        max_adu = photometry_settings_for_test.camera.max_data_value.value
-
         # Completely saturate the first source over a region larger than the
         # box used for recentroiding so that its centroid cannot be computed.
-        saturated_source = source_list[0]
-        x_sat = int(saturated_source["xcenter"].value)
-        y_sat = int(saturated_source["ycenter"].value)
-        half_width = 15
-        fake_CCDimage.data[
-            y_sat - half_width : y_sat + half_width + 1,
-            x_sat - half_width : x_sat + half_width + 1,
-        ] = (
-            2 * max_adu
-        )
-
-        photometry_settings_for_test.source_location_settings.source_list_file = str(
-            source_list_file
+        image_file, saturated_source = self._saturate_first_source(
+            tmp_path,
+            photometry_settings_for_test,
+            lambda dx, dy: (abs(dx) <= 15) & (abs(dy) <= 15),
         )
         photometry_settings_for_test.source_location_settings.use_coordinates = "sky"
-
-        image_file = tmp_path / "fake_image.fits"
-        fake_CCDimage.write(image_file, overwrite=True)
 
         ap_phot = AperturePhotometry(settings=photometry_settings_for_test)
 
@@ -616,6 +612,36 @@ class TestAperturePhotometry:
         assert np.all(phot["saturated"][saturated_row])
         assert np.all(np.isnan(phot["aperture_net_cnts"][saturated_row].value))
         assert not np.any(phot["saturated"][~saturated_row])
+        assert np.all(np.isfinite(phot["aperture_net_cnts"][~saturated_row].value))
+
+    def test_saturated_core_with_default_fwhm_estimate_does_not_stop_photometry(
+        self, tmp_path, photometry_settings_for_test
+    ):
+        # Regression test for #736: with fwhm_estimate left at its default
+        # of 1 pixel the width of a source is fit to a 5 x 5 pixel cutout,
+        # with a radial profile that reaches 2 pixels. A saturated core that
+        # leaves only a corner of the cutout left the profile with no data,
+        # and the error photutils raised stopped the photometry of every
+        # image. The source should instead have no width, and the other
+        # sources should be measured.
+        photometry_settings_for_test.photometry_apertures.fwhm_estimate = 1.0
+        photometry_settings_for_test.photometry_optional_settings.fwhm_method = (
+            FwhmMethods.PROFILE
+        )
+        image_file, saturated_source = self._saturate_first_source(
+            tmp_path,
+            photometry_settings_for_test,
+            lambda dx, dy: np.hypot(dx, dy) <= 2.5,
+        )
+
+        ap_phot = AperturePhotometry(settings=photometry_settings_for_test)
+        phot, _ = ap_phot(image_file)
+
+        saturated_row = phot["star_id"] == saturated_source["star_id"]
+        assert saturated_row.sum() == 1
+        assert np.all(np.isnan(phot["fwhm_x"][saturated_row].value))
+        assert np.all(np.isnan(phot["fwhm_y"][saturated_row].value))
+        assert np.all(phot["saturated"][saturated_row])
         assert np.all(np.isfinite(phot["aperture_net_cnts"][~saturated_row].value))
 
     def test_sky_stats_annulus_only_without_outlier_rejection(

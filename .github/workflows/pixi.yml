@@ -19,9 +19,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every Python on ubuntu, one representative Python on macOS and
-        # Windows. The remaining OS/Python combinations run in build-full
-        # on the weekly schedule.
+        # Every Python on ubuntu, the newest Python on macOS and Windows.
+        # The remaining OS/Python combinations run in build-full on the
+        # weekly schedule.
         include:
           - platform: ubuntu-latest
             environment: test-py312
@@ -30,9 +30,9 @@ jobs:
           - platform: ubuntu-latest
             environment: test-py314
           - platform: macos-latest
-            environment: test-py313
+            environment: test-py314
           - platform: windows-latest
-            environment: test-py313
+            environment: test-py314
     runs-on: ${{ matrix.platform }}
 
     steps:
@@ -49,7 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [macos-latest, windows-latest]
-        environment: [test-py312, test-py314]
+        environment: [test-py312, test-py313]
     runs-on: ${{ matrix.platform }}
 
     steps:

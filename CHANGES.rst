@@ -317,6 +317,10 @@ Bug Fixes
 + In the comparison viewer a target that is also a VSX variable or a
   comparison-catalog star now gets one source-list row instead of two; the
   variable is saved to ``variables.csv`` with the target's ``star_id``. [#750]
++ Photometry no longer stops with a ``ValueError`` from photutils when, in
+  ``profile`` width mode, a saturated star leaves no unmasked pixels within
+  its radial profile. That star's ``fwhm_x`` and ``fwhm_y`` are NaN and the
+  other stars and images are measured as usual. [#776]
 
 2.1.2 (2026-07-19)
 -------------------
