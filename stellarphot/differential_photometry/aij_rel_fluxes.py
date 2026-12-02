@@ -163,8 +163,9 @@ def calc_aij_relative_flux(
         )
 
     # The noise must be in the same units as the counts so that the relative
-    # flux error has no units. PhotometryData requires noise_cnts to have the
-    # same units as aperture_net_cnts; noise_electrons is larger by the gain.
+    # flux error has no units. Photometry made by stellarphot has noise_cnts
+    # in the same units as aperture_net_cnts; noise_electrons is larger by
+    # the gain.
     error_column_name = "noise_cnts"
     # Calculate comp star counts for each time
 
