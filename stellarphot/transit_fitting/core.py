@@ -158,6 +158,17 @@ class TransitModelFit:
     ``mod.params["airmass_trend"].vary = True``) or with
     ``compare_detrend_options(apply_best=True)``.
 
+    Each trend is its coefficient times the covariate measured from the
+    covariate's own mean (the mean of its finite values), so a trend tilts
+    the light curve without raising or lowering it. The model has no free
+    baseline level: the data are expected to be normalized to one outside
+    transit, where the transit model is exactly one. A trend in a covariate
+    as measured (airmass between 1.2 and 1.4, say) would move that baseline
+    by the coefficient times the covariate's mean, and the fit would make up
+    the difference with a deeper, longer transit (issue #781). Either way a
+    trend coefficient is the change in flux per unit change in the
+    covariate.
+
     The parameter uncertainties of a weighted fit are measured against the
     flux errors as quoted (``weights = 1 / error``): lmfit's default of
     rescaling the covariance so that the reduced chi-square comes out one
@@ -339,10 +350,66 @@ class TransitModelFit:
             )
         self._data = value
 
+    def _centered_covariate(self, name):
+        """
+        A trend covariate measured from its own mean.
+
+        Parameters
+        ----------
+        name : str
+            Which covariate: ``"airmass"``, ``"width"`` or ``"spp"``.
+
+        Returns
+        -------
+        `numpy.ndarray` or None
+            The covariate minus the mean of its finite values, or ``None`` if
+            the covariate is not set.
+
+        Notes
+        -----
+        Every use of a covariate (fitting, the model light curve and
+        detrending) goes through this method, so they all subtract the same
+        mean; see the class Notes for why it is subtracted at all (issue
+        #781).
+
+        The mean is computed from the covariate as it is at the time of the
+        call rather than stored, so a covariate set or replaced after
+        ``setup_model`` is handled the same way as one set before it. Values
+        that are not finite are left out of the mean: one missing value then
+        makes the model NaN at that point only, rather than at every point.
+        """
+        value = getattr(self, name)
+        if value is None:
+            return None
+
+        value = np.asarray(value, dtype=float)
+        finite = np.isfinite(value)
+        if not finite.any():
+            # No mean to subtract; every point of the trend is undefined.
+            return value
+        return value - value[finite].mean()
+
+    def _trend_covariates(self):
+        """
+        The centered covariates in the order ``_model_flux`` takes them
+        (airmass, width, spp), with zeros standing in for any that is not
+        set so that its trend contributes nothing.
+        """
+        centered = []
+        for name in self._all_detrend_params:
+            covariate = self._centered_covariate(name)
+            if covariate is None:
+                covariate = np.zeros(len(self.times))
+            centered.append(covariate)
+        return centered
+
     def _model_flux(self, params, airmass, width, spp):
         """
         Evaluate the model flux (transit plus additive linear trends) for the
         given parameters at the times currently set on the pytransit model.
+
+        ``airmass``, ``width`` and ``spp`` are the centered covariates, as
+        returned by ``_trend_covariates``.
         """
         p = params.valuesdict()
         flux = self._transit_model.evaluate(
@@ -369,18 +436,14 @@ class TransitModelFit:
         The fit runs on a copy of ``params``, so neither the input nor any
         instance state is modified. For each covariate that is not set, the
         corresponding trend parameter is forced to zero (and not varied) on
-        that copy and an all-zero covariate is substituted.
+        that copy and an all-zero covariate is substituted. The covariates
+        that are set are centered on their means; see ``_centered_covariate``.
         """
         params = params.copy()
 
-        covariates = {}
         for name in self._all_detrend_params:
-            value = getattr(self, name)
-            if value is None:
+            if getattr(self, name) is None:
                 params[f"{name}_trend"].set(value=0.0, vary=False)
-                covariates[name] = np.zeros(len(self.times))
-            else:
-                covariates[name] = np.asarray(value, dtype=float)
 
         weights = self.weights if self.weights is not None else 1.0
 
@@ -396,12 +459,7 @@ class TransitModelFit:
             params,
             method="least_squares",
             scale_covar=self.weights is None,
-            args=(
-                covariates["airmass"],
-                covariates["width"],
-                covariates["spp"],
-                weights,
-            ),
+            args=(*self._trend_covariates(), weights),
         )
 
     def setup_model(
@@ -659,10 +717,12 @@ class TransitModelFit:
         elif isinstance(detrend_by, str):
             detrend_by = [detrend_by]
 
+        # The same centered covariate the model was built with, so that
+        # detrending removes exactly the trend the model added.
         detrended = model.copy()
         for trend in detrend_by:
             detrended = detrended - (
-                self.params[f"{trend}_trend"].value * getattr(self, trend)
+                self.params[f"{trend}_trend"].value * self._centered_covariate(trend)
             )
 
         return detrended
@@ -726,10 +786,7 @@ class TransitModelFit:
                 "The times must be set before computing a model light curve."
             )
 
-        zeros = np.zeros(len(self.times))
-        airmass = self.airmass if self.airmass is not None else zeros
-        width = self.width if self.width is not None else zeros
-        spp = self.spp if self.spp is not None else zeros
+        airmass, width, spp = self._trend_covariates()
 
         if at_times is not None:
             at_times = np.asarray(at_times, dtype=float)

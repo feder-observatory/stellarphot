@@ -38,6 +38,58 @@ def _create_data_from_model_with_trends(transit_model, noise_dev=0.01, seed=4321
     return data
 
 
+def _expected_trend(transit_model, trends=("airmass", "width", "spp")):
+    # What the named trends should add to the model: each coefficient times
+    # its covariate measured from the covariate's mean, so that a trend tilts
+    # the light curve without moving its level (issue #781).
+    total = 0.0
+    for trend in trends:
+        covariate = np.asarray(getattr(transit_model, trend), dtype=float)
+        coefficient = transit_model.params[f"{trend}_trend"].value
+        total = total + coefficient * (covariate - np.nanmean(covariate))
+    return total
+
+
+# The transit in the light curve of issue #781.
+_ISSUE_781_DEPTH = 18.0  # parts per thousand
+_ISSUE_781_AIRMASS = np.linspace(1.35, 1.19, 60)  # a rising target
+
+
+def _make_issue_781_model(airmass_offset=0.0):
+    # The light curve from issue #781: an 18 ppt transit times a 5% drift that
+    # follows airmass, four hours of 4-minute points, with the measured
+    # airmass as the only covariate. ``airmass_offset`` is added to the
+    # airmass handed to the model, not to the one that made the drift, so
+    # every offset describes the same data.
+    #
+    # Unlike the issue's script, the inclination is held at its true 90
+    # degrees. Free and started on its limit of 90, the fit of this light
+    # curve finds the transit with pytransit 2.13.0 but jumps to an orbit
+    # that misses the star, and stops there, with pytransit 2.8.1. That is
+    # not what these tests are about.
+    rng = np.random.default_rng(1)
+    airmass = _ISSUE_781_AIRMASS
+    n = len(airmass)
+    times = 59000.30 + np.arange(n) * 4 / 1440
+    setup = dict(t0=times[n // 2], depth=_ISSUE_781_DEPTH, duration=0.08, period=3.0)
+
+    truth = TransitModelFit()
+    truth.times = times
+    truth.setup_model(**setup)
+    err = 0.004
+    drift = 1 + 0.3 * (airmass - airmass.mean())
+    flux = truth.model_light_curve() * drift + rng.normal(0, err, n)
+
+    tmod = TransitModelFit()
+    tmod.times = times
+    tmod.data = flux
+    tmod.weights = np.full(n, 1 / err)
+    tmod.airmass = airmass + airmass_offset
+    tmod.setup_model(**setup)
+    tmod.params["inclination"].vary = False
+    return tmod
+
+
 def test_pytransit_matches_batman_reference():
     # pytransit replaced batman-package as the transit light-curve engine. This
     # checks that pytransit reproduces a set of reference light curves that were
@@ -130,6 +182,20 @@ def test_model_light_curve_at_times_restores_original_times():
 
     # The original times are restored, so a subsequent call matches the baseline.
     np.testing.assert_allclose(tmod.model_light_curve(), baseline)
+
+
+def test_model_light_curve_at_times_uses_the_same_trends():
+    # at_times reuses the stored covariates, so asking for the model at the
+    # model's own times must give exactly what the model gives without
+    # at_times, trends included.
+    tmod = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=True, with_width=True, with_spp=True
+    )
+
+    np.testing.assert_allclose(
+        tmod.model_light_curve(at_times=np.array(tmod.times)),
+        tmod.model_light_curve(),
+    )
 
 
 def test_model_light_curve_at_times_length_mismatch_raises():
@@ -382,12 +448,17 @@ def test_transit_fit_all_parameters():
     # darkening parameters are fixed.
     assert result.nvarys == 7
 
-    # Check the non-exoplanet trends
+    # Check the non-exoplanet trends: each is recovered to within a few of
+    # its own uncertainties, and those are small. A trend is measured from
+    # its slope alone (issue #781), so the least certain is airmass, at about
+    # 4e-5: over this short light curve the airmass is close to a straight
+    # line in time, as the width is, and the two are hard to tell apart.
     for fit_trend in ["airmass_trend", "width_trend", "spp_trend"]:
+        fitted = tmod.params[fit_trend]
         assert (
-            np.abs(tmod.params[fit_trend].value - DEFAULT_TESTING_PARAMS[fit_trend])
-            < 1e-5
+            np.abs(fitted.value - DEFAULT_TESTING_PARAMS[fit_trend]) < 3 * fitted.stderr
         )
+        assert fitted.stderr < 1e-4
 
     # Check a few of the exoplanet parameters
     assert np.abs(tmod.params["t0"].value - DEFAULT_TESTING_PARAMS["t0"]) < 1e-3
@@ -454,20 +525,15 @@ def test_transit_model_detrend():
     full_model = tmod.model_light_curve()
 
     np.testing.assert_allclose(
-        full_model - no_trends.model_light_curve(),
-        tmod.params["airmass_trend"].value * tmod.airmass
-        + tmod.params["width_trend"].value * tmod.width
-        + tmod.params["spp_trend"].value * tmod.spp,
+        full_model - no_trends.model_light_curve(), _expected_trend(tmod)
     )
 
     for trend in tmod._all_detrend_params:
         detrended_model = tmod.model_light_curve(detrend_by=trend)
-        trend_param = tmod.params[f"{trend}_trend"].value
-        trend_data = getattr(tmod, trend)
-        assert trend_param != 0
-        assert trend_data is not None
+        assert tmod.params[f"{trend}_trend"].value != 0
+        assert getattr(tmod, trend) is not None
         np.testing.assert_allclose(
-            full_model - detrended_model, trend_param * trend_data
+            full_model - detrended_model, _expected_trend(tmod, trends=[trend])
         )
 
     detrended_model = tmod.model_light_curve(detrend_by="all")
@@ -484,12 +550,110 @@ def test_transit_data_detrend():
     )
 
     np.testing.assert_allclose(tmod.data_light_curve(detrend_by="all"), no_trends.data)
-    np.testing.assert_allclose(
-        tmod.data - no_trends.data,
-        tmod.params["airmass_trend"].value * tmod.airmass
-        + tmod.params["width_trend"].value * tmod.width
-        + tmod.params["spp_trend"].value * tmod.spp,
+    np.testing.assert_allclose(tmod.data - no_trends.data, _expected_trend(tmod))
+
+
+def test_trends_do_not_move_the_level_of_the_light_curve():
+    # Issue #781: a trend is coefficient x covariate with no constant term, so
+    # unless each covariate is measured from its own mean, switching a trend
+    # on moves the whole light curve by coefficient x mean(covariate) (here
+    # about 0.005 x 1.13 + 0.01 x 7 + 0.002 x 30 = 0.14) instead of only
+    # tilting it.
+    tmod = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=True, with_width=True, with_spp=True
     )
+    no_trends = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=False, with_width=False, with_spp=False
+    )
+
+    trend_only = tmod.model_light_curve() - no_trends.model_light_curve()
+
+    assert np.mean(trend_only) == pytest.approx(0, abs=1e-12)
+    # ...while the trends themselves are still there.
+    assert np.ptp(trend_only) > 0.01
+
+
+@pytest.mark.parametrize("trend", ["airmass", "width", "spp"])
+def test_constant_added_to_a_covariate_changes_nothing(trend):
+    # Only the changes in a covariate can drive a trend, so adding a constant
+    # to one (airmass 1.2 against airmass 101.2) must not change the model or
+    # the detrended light curves. The covariate is replaced after setup_model
+    # and after the model has been evaluated, so this also checks that the
+    # mean is taken from the covariate as it is now.
+    tmod = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=True, with_width=True, with_spp=True
+    )
+    model = tmod.model_light_curve()
+    detrended_model = tmod.model_light_curve(detrend_by=trend)
+    detrended_data = tmod.data_light_curve(detrend_by=trend)
+
+    setattr(tmod, trend, getattr(tmod, trend) + 100.0)
+
+    np.testing.assert_allclose(tmod.model_light_curve(), model)
+    np.testing.assert_allclose(
+        tmod.model_light_curve(detrend_by=trend), detrended_model
+    )
+    np.testing.assert_allclose(tmod.data_light_curve(detrend_by=trend), detrended_data)
+
+
+def test_covariate_mean_ignores_nan():
+    # A covariate with a missing value is measured from the mean of the values
+    # it does have: the model is NaN at the missing point only, not everywhere
+    # (which is what a plain mean, itself NaN, would give).
+    tmod = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=True, with_width=False, with_spp=False
+    )
+    no_trends = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=False, with_width=False, with_spp=False
+    )
+    airmass = tmod.airmass.copy()
+    airmass[3] = np.nan
+    tmod.airmass = airmass
+    good = np.isfinite(airmass)
+    expected = _expected_trend(tmod, trends=["airmass"])
+
+    model = tmod.model_light_curve()
+    detrended = tmod.model_light_curve(detrend_by="airmass")
+
+    assert np.isnan(model[3])
+    np.testing.assert_allclose(
+        (model - no_trends.model_light_curve())[good], expected[good]
+    )
+    np.testing.assert_allclose((model - detrended)[good], expected[good])
+
+
+def test_fit_recovers_depth_with_uncentered_airmass():
+    # The reproduce script of issue #781. Before the covariates were centered,
+    # this fit made up for the level shift the airmass trend brought with it
+    # by doubling the transit: 35.6 ppt instead of the true 18.
+    tmod = _make_issue_781_model()
+
+    table = tmod.compare_detrend_options(apply_best=True)
+
+    assert bool(table["airmass"][0]) is True
+    depth = 1000 * tmod.params["rp"].value ** 2
+    # The fit quotes about 0.7 ppt for the uncertainty in the depth.
+    assert depth == pytest.approx(_ISSUE_781_DEPTH, abs=2.0)
+    # The coefficient is still the slope of flux against airmass that made
+    # the drift (0.3, quoted uncertainty about 0.012).
+    assert tmod.params["airmass_trend"].value == pytest.approx(0.3, abs=0.03)
+
+
+def test_fit_does_not_depend_on_covariate_zero_point():
+    # The same light curve fit with airmass as measured and with airmass
+    # minus its mean: the two differed by a factor of two in depth in issue
+    # #781 and must agree.
+    as_measured = _make_issue_781_model()
+    mean_removed = _make_issue_781_model(airmass_offset=-_ISSUE_781_AIRMASS.mean())
+
+    table_measured = as_measured.compare_detrend_options(apply_best=True)
+    table_removed = mean_removed.compare_detrend_options(apply_best=True)
+
+    np.testing.assert_allclose(table_measured["BIC"], table_removed["BIC"], rtol=1e-6)
+    for name in ["rp", "a", "t0", "airmass_trend"]:
+        assert as_measured.params[name].value == pytest.approx(
+            mean_removed.params[name].value, rel=1e-6
+        )
 
 
 def test_setup_model_duration_period_guards():
