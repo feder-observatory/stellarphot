@@ -41,8 +41,7 @@ def _create_data_from_model_with_trends(transit_model, noise_dev=0.01, seed=4321
 
 def _expected_trend(transit_model, trends=("airmass", "width", "spp")):
     # What the named trends should add to the model: each coefficient times
-    # its covariate measured from the covariate's mean, so that a trend tilts
-    # the light curve without moving its level (issue #781).
+    # its covariate measured from the covariate's mean (issue #781).
     total = 0.0
     for trend in trends:
         covariate = np.asarray(getattr(transit_model, trend), dtype=float)
@@ -62,6 +61,10 @@ def _params_snapshot(transit_model):
 # The transit in the light curve of issue #781.
 _ISSUE_781_DEPTH = 18.0  # parts per thousand
 _ISSUE_781_AIRMASS = np.linspace(1.35, 1.19, 60)  # a rising target
+
+
+# The transit in the light curves of ``_make_normalized_night``.
+_NORMALIZED_NIGHT_DEPTH = 10.0  # parts per thousand
 
 
 def _make_issue_781_model(airmass_offset=0.0, fit_inclination=False):
@@ -100,6 +103,52 @@ def _make_issue_781_model(airmass_offset=0.0, fit_inclination=False):
         tmod.params["inclination"].value = 89.0
     else:
         tmod.params["inclination"].vary = False
+    return tmod
+
+
+def _make_normalized_night(center, drift=0.02):
+    # A night as the model-fit notebooks hand it to the model. A 10 ppt, 2.4
+    # hour transit is centered a fraction ``center`` of the way through five
+    # hours of 3-minute points; the star brightens by ``drift`` over the night
+    # in step with the airmass, which falls from 1.8 to 1.1 along a curve; and
+    # the flux is then normalized as the notebooks do it, so that the mean of
+    # 1 / flux over the points outside the predicted transit is one.
+    #
+    # The points carry no noise, so a fit of this light curve shows how far
+    # off the model itself puts the depth; the weights quote 3 ppt per point,
+    # and set the uncertainty that error is judged against.
+    #
+    # As in the notebooks' default options the transit time is held fixed.
+    # The inclination is held at its true 90 degrees as well; see
+    # ``_make_issue_781_model`` for why.
+    n = 100
+    times = 59500.20 + np.arange(n) * 3 / 1440
+    airmass = 1.1 + 0.7 * (1 - np.linspace(0, 1, n)) ** 1.6
+    setup = dict(
+        t0=times[0] + center * np.ptp(times),
+        depth=_NORMALIZED_NIGHT_DEPTH,
+        duration=0.10,
+        period=3.0,
+    )
+
+    truth = TransitModelFit()
+    truth.times = times
+    truth.setup_model(**setup)
+    brightening = 1 + drift * (airmass - airmass[0]) / np.ptp(airmass)
+    flux = truth.model_light_curve() * brightening
+
+    outside_transit = np.abs(times - setup["t0"]) > setup["duration"] / 2
+    normalization = np.mean(1 / flux[outside_transit])
+
+    tmod = TransitModelFit()
+    tmod.times = times
+    tmod.data = flux * normalization
+    tmod.weights = np.full(n, 1 / (0.003 * normalization))
+    tmod.airmass = airmass
+    tmod.setup_model(**setup)
+    tmod.params["t0"].vary = False
+    tmod.params["inclination"].vary = False
+    tmod.params["airmass_trend"].vary = True
     return tmod
 
 
@@ -187,14 +236,14 @@ def test_model_light_curve_at_times_restores_original_times():
         noise_dev=0, with_airmass=False, with_width=False, with_spp=False
     )
 
-    baseline = tmod.model_light_curve()
+    original = tmod.model_light_curve()
 
     at_times = np.linspace(tmod.times[0], tmod.times[-1], len(tmod.times))
     shifted = tmod.model_light_curve(at_times=at_times)
     assert len(shifted) == len(at_times)
 
-    # The original times are restored, so a subsequent call matches the baseline.
-    np.testing.assert_allclose(tmod.model_light_curve(), baseline)
+    # The original times are restored, so a subsequent call matches the first.
+    np.testing.assert_allclose(tmod.model_light_curve(), original)
 
 
 def test_model_light_curve_at_times_uses_the_same_trends():
@@ -220,7 +269,7 @@ def test_model_light_curve_at_times_length_mismatch_raises():
         noise_dev=0, with_airmass=True, with_width=True, with_spp=True
     )
 
-    baseline = tmod.model_light_curve()
+    original = tmod.model_light_curve()
 
     bad_times = np.linspace(tmod.times[0], tmod.times[-1], len(tmod.times) + 5)
     with pytest.raises(ValueError, match="same length"):
@@ -228,7 +277,7 @@ def test_model_light_curve_at_times_length_mismatch_raises():
 
     # The failed call must not corrupt the model: a normal call still works and
     # returns the same result as before.
-    np.testing.assert_allclose(tmod.model_light_curve(), baseline)
+    np.testing.assert_allclose(tmod.model_light_curve(), original)
 
 
 def test_model_light_curve_at_max_rp_bound_is_finite_and_not_flat():
@@ -389,6 +438,13 @@ def test_transit_create_model():
     assert tmod.params["period"].vary is False
     assert tmod.params["t0"].vary is True
 
+    # The out-of-transit level starts at one, is fit by default and has no
+    # limits.
+    assert tmod.params["baseline"].value == 1.0
+    assert tmod.params["baseline"].vary is True
+    assert tmod.params["baseline"].min == -np.inf
+    assert tmod.params["baseline"].max == np.inf
+
 
 def _make_transit_model_with_data(
     noise_dev=1e-1, with_airmass=False, with_width=False, with_spp=False
@@ -457,21 +513,25 @@ def test_transit_fit_all_parameters():
     # fit() returns the same MinimizerResult it stashes on the instance.
     assert result is tmod.fit_result
 
-    # t0, rp, a, inclination + the three trends vary; period and the limb
-    # darkening parameters are fixed.
-    assert result.nvarys == 7
+    # t0, rp, a, inclination, the baseline level + the three trends vary;
+    # period and the limb darkening parameters are fixed.
+    assert result.nvarys == 8
 
     # Check the non-exoplanet trends: each is recovered to within a few of
-    # its own uncertainties, and those are small. A trend is measured from
-    # its slope alone (issue #781), so the least certain is airmass, at about
-    # 4e-5: over this short light curve the airmass is close to a straight
-    # line in time, as the width is, and the two are hard to tell apart.
+    # its own uncertainties, and those are small. The level of the light
+    # curve says nothing about a trend (issue #781), so the least certain is
+    # airmass, at about 1.6e-4: the airmass here is a parabola in time, and
+    # over this short light curve, with few points outside the transit, a
+    # parabola is hard to tell from the width's straight line plus a change
+    # in the baseline and the transit.
     for fit_trend in ["airmass_trend", "width_trend", "spp_trend"]:
         fitted = tmod.params[fit_trend]
         assert (
             np.abs(fitted.value - DEFAULT_TESTING_PARAMS[fit_trend]) < 3 * fitted.stderr
         )
-        assert fitted.stderr < 1e-4
+        assert fitted.stderr < 5e-4
+
+    assert tmod.params["baseline"].value == pytest.approx(1, abs=1e-4)
 
     # Check a few of the exoplanet parameters
     assert np.abs(tmod.params["t0"].value - DEFAULT_TESTING_PARAMS["t0"]) < 1e-3
@@ -491,6 +551,7 @@ def test_transit_fit_all_parameters():
         "rp",
         "a",
         "inclination",
+        "baseline",
         "airmass_trend",
         "width_trend",
         "spp_trend",
@@ -667,6 +728,116 @@ def test_fit_does_not_depend_on_covariate_zero_point():
         assert as_measured.params[name].value == pytest.approx(
             mean_removed.params[name].value, rel=1e-6
         )
+
+
+def test_baseline_scales_the_transit_and_not_the_trends():
+    # The model is baseline x transit + trends. Detrending takes the trends
+    # out and nothing else, so the detrended model is the transit at the
+    # baseline level, and the detrended data are the data minus the trends,
+    # whatever the baseline.
+    tmod = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=True, with_width=True, with_spp=True
+    )
+    no_trends = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=False, with_width=False, with_spp=False
+    )
+    transit = no_trends.model_light_curve()
+    trends = _expected_trend(tmod)
+    data = np.array(tmod.data)
+
+    tmod.params["baseline"].value = 0.97
+
+    np.testing.assert_allclose(tmod.model_light_curve(), 0.97 * transit + trends)
+    np.testing.assert_allclose(
+        tmod.model_light_curve(at_times=np.array(tmod.times)),
+        0.97 * transit + trends,
+    )
+    np.testing.assert_allclose(tmod.model_light_curve(detrend_by="all"), 0.97 * transit)
+    np.testing.assert_allclose(tmod.data_light_curve(detrend_by="all"), data - trends)
+    np.testing.assert_allclose(tmod.data_light_curve(), data)
+
+
+def _dim_by_three_percent(transit_model):
+    # The same light curve from a star 3% fainter than the normalization
+    # took it to be: flux and its quoted errors both scale.
+    transit_model.data = 0.97 * transit_model.data
+    transit_model.weights = transit_model.weights / 0.97
+    return transit_model
+
+
+def test_fit_recovers_the_baseline_level():
+    # Without a level of its own to fit, the model can only meet a light
+    # curve that does not sit at one outside transit by changing the transit.
+    tmod = _dim_by_three_percent(_make_issue_781_model())
+    tmod.params["airmass_trend"].vary = True
+
+    result = tmod.fit()
+
+    assert "baseline" in result.var_names
+    baseline = tmod.params["baseline"]
+    # The fit quotes about 0.0008 for the uncertainty of the level.
+    assert baseline.stderr < 0.002
+    assert baseline.value == pytest.approx(0.97, abs=3 * baseline.stderr)
+    # rp is the planet's radius, so the depth is a fraction of the baseline,
+    # not of one.
+    depth = 1000 * tmod.params["rp"].value ** 2
+    assert depth == pytest.approx(_ISSUE_781_DEPTH, abs=2.0)
+    # The trend is in flux units, so it is 3% smaller with the flux.
+    assert tmod.params["airmass_trend"].value == pytest.approx(0.97 * 0.3, abs=0.03)
+
+
+def test_baseline_can_be_held_fixed():
+    tmod = _make_issue_781_model()
+    tmod.params["baseline"].vary = False
+
+    result = tmod.fit()
+
+    assert "baseline" not in result.var_names
+    assert tmod.params["baseline"].value == 1.0
+    assert tmod.params["baseline"].vary is False
+
+
+def test_compare_detrend_options_fits_the_baseline_in_every_combination():
+    # Each row of the table is the fit that ``fit`` itself would make with
+    # those trends switched on, baseline included, here on a light curve
+    # that sits 3% below one.
+    tmod = _dim_by_three_percent(_make_issue_781_model())
+
+    table = tmod.compare_detrend_options()
+
+    assert len(table) == 2
+    for row in table:
+        direct = _dim_by_three_percent(_make_issue_781_model())
+        direct.params["airmass_trend"].vary = bool(row["airmass"])
+        result = direct.fit()
+        assert "baseline" in result.var_names
+        assert row["BIC"] == pytest.approx(result.bic)
+
+
+@pytest.mark.parametrize(
+    "center",
+    [
+        pytest.param(0.30, id="early"),
+        pytest.param(0.70, id="late"),
+        pytest.param(0.95, id="ingress only"),
+    ],
+)
+def test_fit_recovers_depth_when_transit_is_off_center(center):
+    # Subtracting each covariate's mean is not enough when the transit is not
+    # in the middle of the night. The notebooks set the level to one over the
+    # points outside the transit; the covariate's mean is over the whole
+    # night; and the two no longer cancel. With the level held at one the
+    # depth of this 10 ppt transit was 3.6 to 4.8 ppt off in each of these
+    # cases, against a quoted uncertainty of 0.5 to 0.6 ppt.
+    tmod = _make_normalized_night(center)
+
+    tmod.fit()
+
+    rp = tmod.params["rp"]
+    depth = 1000 * rp.value**2
+    depth_uncertainty = 2000 * rp.value * rp.stderr
+    assert depth_uncertainty < 2.0
+    assert abs(depth - _NORMALIZED_NIGHT_DEPTH) < depth_uncertainty
 
 
 def test_setup_model_duration_period_guards():
@@ -1014,10 +1185,10 @@ def test_compare_detrend_options_does_not_flag_good_fits(airmass_offset):
 
 def test_compare_detrend_options_skips_a_flagged_fit():
     # The drift in issue #781's light curve has a slope of 0.3 against
-    # airmass. With the coefficient capped at 0.2 the airmass fit still has by
-    # far the lower BIC, but it ends on the cap.
+    # airmass. With the coefficient capped at 0.25 the airmass fit still has
+    # the lower BIC, but it ends on the cap.
     tmod = _make_issue_781_model()
-    tmod.params["airmass_trend"].max = 0.2
+    tmod.params["airmass_trend"].max = 0.25
 
     # Without apply_best the table reports the problem and nothing warns.
     table = tmod.compare_detrend_options()

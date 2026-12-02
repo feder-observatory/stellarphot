@@ -73,7 +73,9 @@ def _default_params():
 
     Trend fitting is opt-in: the trend coefficients start with
     ``vary=False`` and are only fit if the user (or
-    `~stellarphot.transit_fitting.TransitModelOptions`) turns them on.
+    `~stellarphot.transit_fitting.TransitModelOptions`) turns them on. The
+    baseline level is the other way around: it is fit unless the user fixes
+    it.
     """
     params = lmfit.Parameters()
     params.add("t0", value=0.0, vary=True)
@@ -83,6 +85,7 @@ def _default_params():
     params.add("inclination", value=90.0, vary=True, min=50, max=90)
     params.add("limb_u1", value=0.3, vary=False)
     params.add("limb_u2", value=0.3, vary=False)
+    params.add("baseline", value=1.0, vary=True)
     params.add("airmass_trend", value=0.0, vary=False)
     params.add("width_trend", value=0.0, vary=False)
     params.add("spp_trend", value=0.0, vary=False)
@@ -201,8 +204,9 @@ class TransitModelFit:
         The transit model parameters: ``t0``, ``period``, ``rp`` (planet
         radius in stellar radii), ``a`` (orbital radius in stellar radii),
         ``inclination`` (degrees), ``limb_u1``/``limb_u2`` (quadratic
-        limb-darkening coefficients) and the linear trend coefficients
-        ``airmass_trend``, ``width_trend`` and ``spp_trend``. Read or set
+        limb-darkening coefficients), ``baseline`` (the flux level outside
+        transit) and the linear trend coefficients ``airmass_trend``,
+        ``width_trend`` and ``spp_trend``. Read or set
         values, bounds and whether a parameter is fit through the standard
         lmfit attributes, e.g. ``mod.params["rp"].value``,
         ``mod.params["t0"].vary``, ``mod.params["a"].min`` and, after a
@@ -246,16 +250,33 @@ class TransitModelFit:
     ``mod.params["airmass_trend"].vary = True``) or with
     ``compare_detrend_options(apply_best=True)``.
 
-    Each trend is its coefficient times the covariate measured from the
-    covariate's own mean (the mean of its finite values), so a trend tilts
-    the light curve without raising or lowering it. The model has no free
-    baseline level: the data are expected to be normalized to one outside
-    transit, where the transit model is exactly one. A trend in a covariate
-    as measured (airmass between 1.2 and 1.4, say) would move that baseline
-    by the coefficient times the covariate's mean, and the fit would make up
-    the difference with a deeper, longer transit (issue #781). Either way a
-    trend coefficient is the change in flux per unit change in the
-    covariate.
+    The model flux is::
+
+        baseline * transit + airmass_trend * (airmass - mean(airmass))
+                           + width_trend * (width - mean(width))
+                           + spp_trend * (spp - mean(spp))
+
+    where ``transit`` is one outside transit and each mean is over the
+    finite values of that covariate for the whole night. ``baseline`` is the
+    flux level outside transit. It starts at one and is fit by default; fix
+    it with ``mod.params["baseline"].vary = False``. Because it multiplies
+    the transit, ``rp`` squared is the depth as a fraction of the star's
+    light whatever the level, while a trend coefficient is the change in
+    flux, in the units of ``data``, per unit change in the covariate.
+
+    Both the baseline and the means are there so that the level of the
+    light curve cannot be mistaken for a transit (issue #781). A trend in a
+    covariate as measured (airmass between 1.2 and 1.4, say) would raise or
+    lower the whole model by the coefficient times the covariate's mean,
+    and a fit with no level of its own made up the difference with a
+    deeper, longer transit. Subtracting the means removes most of that but
+    not all of it: data are usually normalized over the points outside
+    transit, the means are over every point, and the two differ unless the
+    transit sits in the middle of the night. The free baseline takes up the
+    rest. The means are still needed with it: they keep ``baseline`` at the
+    level of the light curve itself, which is the level the depth is a
+    fraction of, and not at the level extrapolated to where each covariate
+    would be zero.
 
     The parameter uncertainties of a weighted fit are measured against the
     flux errors as quoted (``weights = 1 / error``): lmfit's default of
@@ -493,14 +514,15 @@ class TransitModelFit:
 
     def _model_flux(self, params, airmass, width, spp):
         """
-        Evaluate the model flux (transit plus additive linear trends) for the
-        given parameters at the times currently set on the pytransit model.
+        Evaluate the model flux (the transit times the baseline level, plus
+        additive linear trends) for the given parameters at the times
+        currently set on the pytransit model.
 
         ``airmass``, ``width`` and ``spp`` are the centered covariates, as
         returned by ``_trend_covariates``.
         """
         p = params.valuesdict()
-        flux = self._transit_model.evaluate(
+        flux = p["baseline"] * self._transit_model.evaluate(
             k=p["rp"],
             ldc=[p["limb_u1"], p["limb_u2"]],
             t0=p["t0"],
@@ -928,6 +950,13 @@ class TransitModelFit:
 
         data : array-like
             Data light curve, detrended if requested.
+
+        Notes
+        -----
+        Detrending subtracts the fitted trends and nothing else. The
+        detrended data therefore sit at the fitted ``baseline`` outside
+        transit, as the detrended model does, and not at one; divide both by
+        ``params["baseline"].value`` for a light curve normalized to one.
         """
         data = data if data is not None else self.data
 
@@ -945,9 +974,10 @@ class TransitModelFit:
         ----------
         at_times : array-like
             Times at which to calculate the model. If not provided, the
-            times used for fitting will be used. Because the airmass/width/spp
-            trend covariates are reused as-is, ``at_times`` must have the same
-            length as the model's times; a mismatched length raises
+            times used for fitting will be used. The trends are calculated
+            from the airmass, width and sky covariates set on the model,
+            which belong to the model's own times, so ``at_times`` must have
+            the same length as those times; a mismatched length raises
             ``ValueError``.
 
         detrend_by : str or list of str
@@ -958,7 +988,8 @@ class TransitModelFit:
         Returns
         -------
         model : array-like
-            Model light curve.
+            Model light curve: ``baseline`` times the transit, plus the
+            trends that were not removed.
         """
         if self.times is None:
             raise ValueError(
