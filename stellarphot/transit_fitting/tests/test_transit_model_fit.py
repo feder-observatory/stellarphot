@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 from astropy.table import Table
 from astropy.utils.data import get_pkg_data_filename
+from astropy.utils.exceptions import AstropyUserWarning
 
 from stellarphot.transit_fitting import TransitModelFit
 
@@ -50,12 +51,20 @@ def _expected_trend(transit_model, trends=("airmass", "width", "spp")):
     return total
 
 
+def _params_snapshot(transit_model):
+    # Everything about the model's parameters that a method could change.
+    return {
+        name: (p.value, p.stderr, p.vary, p.min, p.max)
+        for name, p in transit_model.params.items()
+    }
+
+
 # The transit in the light curve of issue #781.
 _ISSUE_781_DEPTH = 18.0  # parts per thousand
 _ISSUE_781_AIRMASS = np.linspace(1.35, 1.19, 60)  # a rising target
 
 
-def _make_issue_781_model(airmass_offset=0.0):
+def _make_issue_781_model(airmass_offset=0.0, fit_inclination=False):
     # The light curve from issue #781: an 18 ppt transit times a 5% drift that
     # follows airmass, four hours of 4-minute points, with the measured
     # airmass as the only covariate. ``airmass_offset`` is added to the
@@ -63,10 +72,11 @@ def _make_issue_781_model(airmass_offset=0.0):
     # every offset describes the same data.
     #
     # Unlike the issue's script, the inclination is held at its true 90
-    # degrees. Free and started on its limit of 90, the fit of this light
-    # curve finds the transit with pytransit 2.13.0 but jumps to an orbit
-    # that misses the star, and stops there, with pytransit 2.8.1. That is
-    # not what these tests are about.
+    # degrees unless ``fit_inclination`` is set, and is then started at 89
+    # rather than on its limit of 90. Free and started on the limit, the fit
+    # of this light curve finds the transit with pytransit 2.13.0 but jumps
+    # to an orbit that misses the star, and stops there, with pytransit
+    # 2.8.1. That is not what these tests are about.
     rng = np.random.default_rng(1)
     airmass = _ISSUE_781_AIRMASS
     n = len(airmass)
@@ -86,7 +96,10 @@ def _make_issue_781_model(airmass_offset=0.0):
     tmod.weights = np.full(n, 1 / err)
     tmod.airmass = airmass + airmass_offset
     tmod.setup_model(**setup)
-    tmod.params["inclination"].vary = False
+    if fit_inclination:
+        tmod.params["inclination"].value = 89.0
+    else:
+        tmod.params["inclination"].vary = False
     return tmod
 
 
@@ -780,9 +793,7 @@ def test_compare_detrend_options_non_destructive():
     tmod.fit()
 
     fit_result_before = tmod.fit_result
-    snapshot_before = {
-        name: (p.value, p.vary, p.min, p.max) for name, p in tmod.params.items()
-    }
+    snapshot_before = _params_snapshot(tmod)
 
     table1 = tmod.compare_detrend_options()
     table2 = tmod.compare_detrend_options()
@@ -794,10 +805,7 @@ def test_compare_detrend_options_non_destructive():
             continue
         np.testing.assert_array_equal(table1[col], table2[col])
 
-    snapshot_after = {
-        name: (p.value, p.vary, p.min, p.max) for name, p in tmod.params.items()
-    }
-    assert snapshot_before == snapshot_after
+    assert _params_snapshot(tmod) == snapshot_before
 
     # Running the comparison must not disturb the previously-stored fit.
     assert tmod.fit_result is fit_result_before
@@ -813,9 +821,14 @@ def test_compare_detrend_options_table_shape():
 
     # 2**3 combinations of the three available trends.
     assert len(table) == 8
-    for name in ["airmass", "width", "spp"]:
-        assert name in table.colnames
-    assert "BIC" in table.colnames
+    assert table.colnames == [
+        "airmass",
+        "width",
+        "spp",
+        "BIC",
+        "at_limit",
+        "large_uncertainty",
+    ]
 
     bic = np.asarray(table["BIC"])
     assert np.all(np.diff(bic) >= 0)
@@ -858,6 +871,196 @@ def test_compare_detrend_options_no_covariates():
     assert len(table) == 1
 
 
+def _fitted_params(**changes):
+    # Parameters as a good fit leaves them -- the values are those of the
+    # airmass fit of issue #781's light curve, rounded -- with ``changes``
+    # made on top. Each change is a parameter name and the lmfit attributes to
+    # set on it, applied in the order given (so give a new limit before a
+    # value that needs it).
+    from stellarphot.transit_fitting import core
+
+    good_fit = dict(
+        t0=dict(value=59000.3834, stderr=0.0009),
+        rp=dict(value=0.1359, stderr=0.0052),
+        a=dict(value=11.87, stderr=2.07),
+        inclination=dict(value=90.0, stderr=6.0e6),
+        airmass_trend=dict(value=0.305, stderr=0.012, vary=True),
+    )
+    params = core._default_params()
+    for settings in (good_fit, changes):
+        for name, attributes in settings.items():
+            for attribute, value in attributes.items():
+                setattr(params[name], attribute, value)
+    return params
+
+
+@pytest.mark.parametrize(
+    "changes, at_limit, large_uncertainty",
+    [
+        # A planet crossing the middle of the star: inclination on its limit
+        # of 90 degrees, with an uncertainty of millions of degrees, is what
+        # a good fit looks like.
+        pytest.param({}, [], [], id="good fit of a central transit"),
+        # The real-data fit reported in issue #781.
+        pytest.param(
+            {"rp": dict(value=0.4887, stderr=79.5)},
+            ["rp"],
+            ["rp"],
+            id="issue 781 real data",
+        ),
+        pytest.param(
+            {"rp": dict(value=0.4955, stderr=0.02)}, ["rp"], [], id="rp near top"
+        ),
+        pytest.param(
+            {"rp": dict(value=0.44, stderr=0.01)}, [], [], id="rp large, clear of top"
+        ),
+        pytest.param(
+            {"rp": dict(value=0.0105, stderr=0.001)}, ["rp"], [], id="rp at bottom"
+        ),
+        # A 2.5 ppt transit is a real target, not a planet radius at its
+        # lower limit of 0.01.
+        pytest.param(
+            {"rp": dict(value=0.05, stderr=0.01)}, [], [], id="shallow transit"
+        ),
+        pytest.param(
+            {"rp": dict(value=0.05, stderr=0.08)}, [], ["rp"], id="rp not measured"
+        ),
+        pytest.param(
+            {"rp": dict(stderr=None), "a": dict(stderr=None)},
+            [],
+            ["rp", "a"],
+            id="no uncertainties",
+        ),
+        pytest.param(
+            {"rp": dict(stderr=np.nan)}, [], ["rp"], id="uncertainty not a number"
+        ),
+        pytest.param({"a": dict(value=1.05, stderr=0.1)}, ["a"], [], id="a at bottom"),
+        pytest.param(
+            {"a": dict(value=12.0, stderr=15.0)}, [], ["a"], id="a not measured"
+        ),
+        pytest.param(
+            {"inclination": dict(value=52.0, stderr=1.0)},
+            ["inclination"],
+            [],
+            id="inclination at bottom",
+        ),
+        pytest.param(
+            {"inclination": dict(max=88.0, value=88.0, stderr=1.0)},
+            ["inclination"],
+            [],
+            id="inclination at a top that is not 90",
+        ),
+        pytest.param(
+            {"t0": dict(min=59000.36, max=59000.40, value=59000.399)},
+            ["t0"],
+            [],
+            id="t0 at edge of its window",
+        ),
+        pytest.param(
+            {"t0": dict(min=59000.36, max=59000.40)}, [], [], id="t0 inside its window"
+        ),
+        # Zero is a proper value for a trend coefficient, so an uncertainty
+        # larger than the value means nothing there.
+        pytest.param(
+            {"airmass_trend": dict(value=1e-4, stderr=0.012)},
+            [],
+            [],
+            id="trend consistent with zero",
+        ),
+        pytest.param(
+            {"airmass_trend": dict(max=0.2, value=0.2)},
+            ["airmass_trend"],
+            [],
+            id="trend at a limit the user set",
+        ),
+        # Where a parameter was put by hand says nothing about the fit.
+        pytest.param(
+            {"rp": dict(value=0.5, stderr=None, vary=False)},
+            [],
+            [],
+            id="fixed parameter",
+        ),
+    ],
+)
+def test_fit_problems(changes, at_limit, large_uncertainty):
+    from stellarphot.transit_fitting import core
+
+    found_at_limit, found_large_uncertainty, reasons = core._fit_problems(
+        _fitted_params(**changes)
+    )
+
+    assert found_at_limit == at_limit
+    assert found_large_uncertainty == large_uncertainty
+    # One explanation for each problem found.
+    assert len(reasons) == len(at_limit) + len(large_uncertainty)
+
+
+@pytest.mark.parametrize("airmass_offset", [0.0, -_ISSUE_781_AIRMASS.mean()])
+def test_compare_detrend_options_does_not_flag_good_fits(airmass_offset):
+    # Both fits in issue #781's reproduce script are good ones, though with
+    # the inclination free each ends with it at its limit of 90 degrees.
+    # Neither may be flagged: blank flag columns and no warning (which would
+    # fail this test).
+    tmod = _make_issue_781_model(airmass_offset=airmass_offset, fit_inclination=True)
+
+    table = tmod.compare_detrend_options(apply_best=True)
+
+    assert tmod.params["inclination"].value == pytest.approx(90, abs=0.1)
+    assert table["at_limit"][0] == ""
+    assert table["large_uncertainty"][0] == ""
+    assert tmod.params["airmass_trend"].vary is True
+    assert tmod.fit_result.bic == pytest.approx(table["BIC"][0])
+
+
+def test_compare_detrend_options_skips_a_flagged_fit():
+    # The drift in issue #781's light curve has a slope of 0.3 against
+    # airmass. With the coefficient capped at 0.2 the airmass fit still has by
+    # far the lower BIC, but it ends on the cap.
+    tmod = _make_issue_781_model()
+    tmod.params["airmass_trend"].max = 0.2
+
+    # Without apply_best the table reports the problem and nothing warns.
+    table = tmod.compare_detrend_options()
+
+    assert list(table["airmass"]) == [True, False]
+    assert list(table["at_limit"]) == ["airmass_trend", ""]
+    assert list(table["large_uncertainty"]) == ["", ""]
+
+    # With it, the flagged fit is passed over, out loud, for the next one.
+    with pytest.warns(AstropyUserWarning) as warned:
+        tmod.compare_detrend_options(apply_best=True)
+
+    assert len(warned) == 1
+    message = str(warned[0].message)
+    assert "airmass: airmass_trend ended at its upper limit" in message
+    assert "Applied instead: no trends" in message
+
+    assert tmod.params["airmass_trend"].vary is False
+    assert tmod.params["airmass_trend"].value == 0
+    assert tmod.fit_result.bic == pytest.approx(table["BIC"][1])
+
+
+def test_compare_detrend_options_applies_nothing_if_every_fit_is_flagged():
+    # The planet's radius ratio is 0.134; not allowed above 0.12, it ends on
+    # that limit with or without the airmass trend.
+    tmod = _make_issue_781_model()
+    tmod.params["rp"].max = 0.12
+    before = _params_snapshot(tmod)
+
+    with pytest.warns(AstropyUserWarning) as warned:
+        table = tmod.compare_detrend_options(apply_best=True)
+
+    assert list(table["at_limit"]) == ["rp", "rp"]
+    assert len(warned) == 1
+    message = str(warned[0].message)
+    assert "none was applied" in message
+    assert "airmass: rp ended at its upper limit" in message
+    assert "no trends: rp ended at its upper limit" in message
+
+    assert _params_snapshot(tmod) == before
+    assert tmod.fit_result is None
+
+
 def test_failed_fit_leaves_state_untouched(mocker):
     # A raising fit must not corrupt the instance: fit() runs on a copy of
     # self.params (via _run_fit), so a failure part-way through leaves
@@ -869,17 +1072,12 @@ def test_failed_fit_leaves_state_untouched(mocker):
     mocker.patch.object(tmod, "_run_fit", side_effect=RuntimeError("boom"))
 
     fit_result_before = getattr(tmod, "fit_result", None)
-    params_before = {
-        name: (p.value, p.vary, p.min, p.max) for name, p in tmod.params.items()
-    }
+    params_before = _params_snapshot(tmod)
 
     with pytest.raises(RuntimeError):
         tmod.fit()
 
-    params_after = {
-        name: (p.value, p.vary, p.min, p.max) for name, p in tmod.params.items()
-    }
-    assert params_before == params_after
+    assert _params_snapshot(tmod) == params_before
     assert getattr(tmod, "fit_result", None) is fit_result_before
 
 

@@ -1,9 +1,11 @@
 import itertools
+import warnings
 
 import numpy as np
 from astropy import units as u
 from astropy.table import Table
 from astropy.utils import minversion
+from astropy.utils.exceptions import AstropyUserWarning
 from pydantic import BaseModel
 
 from ..utils.fit_diagnostics import excess_scatter, quoted_redchi
@@ -87,6 +89,91 @@ def _default_params():
     return params
 
 
+# How close to one of its limits a fitted parameter has to end to count as
+# being at that limit, as a fraction of the limit's size (or of the allowed
+# range, if that is smaller).
+_LIMIT_TOLERANCE = 0.1
+
+# The parameters for which an uncertainty larger than the value means the fit
+# did not measure them.
+_SIZE_PARAMETERS = ("rp", "a")
+
+
+def _fit_problems(params):
+    """
+    Find the signs that a transit fit cannot be trusted.
+
+    Parameters
+    ----------
+    params : `lmfit.Parameters`
+        The parameters as a fit left them: values, uncertainties, limits and
+        which of them were fit.
+
+    Returns
+    -------
+    at_limit : list of str
+        Names of the fitted parameters that ended at one of their limits.
+
+    large_uncertainty : list of str
+        Names of the fitted parameters, among ``rp`` and ``a``, whose
+        uncertainty is larger than their value or is missing.
+
+    reasons : list of str
+        One phrase per problem found, saying what it is in plain words.
+
+    Notes
+    -----
+    The rule, and the reasons for it, are in the Notes of
+    `TransitModelFit.compare_detrend_options`.
+    """
+    at_limit = []
+    large_uncertainty = []
+    reasons = []
+
+    for name, param in params.items():
+        if not param.vary:
+            continue
+
+        for which, limit in (("lower", param.min), ("upper", param.max)):
+            if not np.isfinite(limit):
+                continue
+            if name == "inclination" and limit == 90:
+                # A planet that crosses the middle of the star.
+                continue
+            tolerance = _LIMIT_TOLERANCE * min(param.max - param.min, abs(limit))
+            if abs(param.value - limit) <= tolerance:
+                at_limit.append(name)
+                reasons.append(
+                    f"{name} ended at its {which} limit "
+                    f"({param.value:.4g}, limit {limit:.4g})"
+                )
+                break
+
+    for name in _SIZE_PARAMETERS:
+        param = params[name]
+        if not param.vary:
+            continue
+
+        if param.stderr is None or not np.isfinite(param.stderr):
+            large_uncertainty.append(name)
+            reasons.append(f"the fit could not give an uncertainty for {name}")
+        elif param.stderr > abs(param.value):
+            large_uncertainty.append(name)
+            reasons.append(
+                f"the uncertainty of {name} ({param.stderr:.4g}) is larger "
+                f"than its value ({param.value:.4g})"
+            )
+
+    return at_limit, large_uncertainty, reasons
+
+
+def _describe_trends(trends):
+    """
+    Name a combination of trends in words, e.g. ``"airmass + width"``.
+    """
+    return " + ".join(trends) if trends else "no trends"
+
+
 class TransitModelOptions(BaseModel):
     bin_size: float = 5.0
     keep_transit_time_fixed: bool = True
@@ -142,7 +229,8 @@ class TransitModelFit:
         ``compare_detrend_options()`` alone does not update them, since it
         fits each candidate combination directly; called with
         ``apply_best=True`` it does, because it finishes by calling ``fit``
-        on the winning combination.
+        on the combination it applies (it applies none, and calls nothing,
+        when every combination's fit is flagged as untrustworthy).
 
     times, airmass, width, spp, data, weights : array-like or None
         Independent variables and data for the fit; see the property
@@ -649,7 +737,8 @@ class TransitModelFit:
     def compare_detrend_options(self, apply_best=False):
         """
         Compare, via the Bayesian Information Criterion, fits with every
-        on/off combination of the trend parameters whose covariate is set.
+        on/off combination of the trend parameters whose covariate is set,
+        and flag the fits that cannot be trusted.
 
         Each candidate fit runs on a copy of ``params`` — with the trends in
         the combination varying, and the others fixed at zero — so this
@@ -658,16 +747,73 @@ class TransitModelFit:
         Parameters
         ----------
         apply_best : bool, optional
-            If True, apply the lowest-BIC combination to ``params`` (each
-            trend in the winning combination is varied, the others are
-            zeroed and fixed) and run ``fit``.
+            If True, apply to ``params`` the lowest-BIC combination whose
+            fit is not flagged (each trend in that combination is varied,
+            the others are zeroed and fixed) and run ``fit``. If every
+            combination is flagged, nothing is applied and ``params`` are
+            left as they were.
 
         Returns
         -------
         `astropy.table.Table`
-            One row per combination with a bool column per available trend
-            (``airmass``, ``width``, ``spp``) and a ``BIC`` column, sorted
-            by ascending BIC (best first).
+            One row per combination, sorted by ascending BIC (lowest
+            first), with a bool column per available trend (``airmass``,
+            ``width``, ``spp``), a ``BIC`` column and two string columns
+            that flag a fit. ``at_limit`` names the parameters that ended at
+            one of their limits and ``large_uncertainty`` names those whose
+            uncertainty is larger than their value, or missing. Names are
+            separated by commas; both columns are empty for a fit with
+            neither problem.
+
+        Warns
+        -----
+        `~astropy.utils.exceptions.AstropyUserWarning`
+            If ``apply_best`` is True and a combination was passed over
+            because its fit is flagged. The message names each combination
+            passed over, says what is wrong with its fit, and says which
+            combination was applied instead, if any.
+
+        Notes
+        -----
+        A low BIC says only that a combination follows the data closely. It
+        can do that with a transit that is not believable -- typically by
+        running the planet's radius up to the largest value allowed -- so
+        each fit is also checked in two ways (issue #781).
+
+        At a limit: a parameter that was fit is flagged when it ends within
+        a tenth of the limit's own size from that limit, or within a tenth
+        of the allowed range if that is smaller. With the default limits
+        that is ``rp`` above 0.45 or below 0.011, ``a`` below 1.1 and
+        ``inclination`` below 54 degrees. Near counts, not only exactly on,
+        because the fitter closes in on a limit without always reaching it.
+        The tolerance scales with the limit so that a real, shallow transit
+        (``rp`` of 0.05, say) is not taken to be at the lower limit of
+        0.01, and falls back on the range for a parameter like ``t0``,
+        whose size depends on where the calendar starts. (A limit of zero
+        has no size, so it counts only when the value is exactly on it.) An
+        ``inclination``
+        at an upper limit of 90 degrees is never flagged: that is a planet
+        crossing the middle of the star, and angles beyond 90 only repeat
+        the ones below it. Parameters that are held fixed, or that have no
+        limits, are not checked.
+
+        Uncertainty larger than the value: checked for ``rp`` and ``a``
+        only, when they are fit. Both are sizes, for which zero means no
+        planet or no orbit, so an uncertainty larger than the value means
+        the data did not measure them. A missing uncertainty is flagged in
+        the same way; lmfit gives none when, for example, the fit ends on
+        an orbit that misses the star. The comparison is not made for the
+        other parameters because it says nothing there: ``t0`` is a date,
+        zero is a proper value for a trend coefficient, and a good fit with
+        ``inclination`` at 90 degrees usually comes with an uncertainty of
+        thousands of degrees or more, because tipping the orbit slightly
+        away from edge-on barely changes the light curve.
+
+        A fit that passes both checks is not thereby right. With
+        ``apply_best``, the combination applied in place of a flagged one
+        has a higher BIC, and may simply be a poor fit of another kind;
+        the warning is the prompt to look at the table and the light curve
+        before using the result.
         """
         if self.times is None:
             raise ValueError("The times must be set before trying to fit.")
@@ -680,7 +826,8 @@ class TransitModelFit:
             if name in self._detrend_parameters
         ]
 
-        rows = []
+        # One (table row, reasons not to trust the fit) pair per combination.
+        candidates = []
         for combo in itertools.product([False, True], repeat=len(available)):
             params = self.params.copy()
             for name, enabled in zip(available, combo, strict=True):
@@ -690,22 +837,54 @@ class TransitModelFit:
                     params[f"{name}_trend"].set(value=0.0, vary=False)
 
             result = self._run_fit(params)
+            at_limit, large_uncertainty, reasons = _fit_problems(result.params)
 
             row = dict(zip(available, combo, strict=True))
             row["BIC"] = result.bic
-            rows.append(row)
+            row["at_limit"] = ", ".join(at_limit)
+            row["large_uncertainty"] = ", ".join(large_uncertainty)
+            candidates.append((row, reasons))
 
-        comparison = Table(rows=rows)
-        comparison.sort("BIC")
+        candidates.sort(key=lambda candidate: candidate[0]["BIC"])
+        comparison = Table(rows=[row for row, _ in candidates])
 
         if apply_best:
-            best = comparison[0]
-            for name in available:
-                if best[name]:
-                    self.params[f"{name}_trend"].vary = True
+            chosen = None
+            passed_over = []
+            for row, reasons in candidates:
+                trends = _describe_trends([name for name in available if row[name]])
+                if not reasons:
+                    chosen = row
+                    break
+                passed_over.append(f"{trends}: {'; '.join(reasons)}")
+
+            if passed_over:
+                if chosen is None:
+                    outcome = (
+                        "Every combination of trends gave a fit that cannot be "
+                        "trusted, so none was applied and the parameters are as "
+                        "they were."
+                    )
                 else:
-                    self.params[f"{name}_trend"].set(value=0.0, vary=False)
-            self.fit()
+                    outcome = (
+                        "The fit with the lowest BIC cannot be trusted and was "
+                        f"not applied. Applied instead: {trends}, the "
+                        "lowest-BIC combination whose fit has no such problem."
+                    )
+                warnings.warn(
+                    f"{outcome} Passed over, lowest BIC first -- "
+                    f"{' | '.join(passed_over)}.",
+                    AstropyUserWarning,
+                    stacklevel=2,
+                )
+
+            if chosen is not None:
+                for name in available:
+                    if chosen[name]:
+                        self.params[f"{name}_trend"].vary = True
+                    else:
+                        self.params[f"{name}_trend"].set(value=0.0, vary=False)
+                self.fit()
 
         return comparison
 
