@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 from astropy import units as u
 from astropy.io import ascii
-from astropy.stats import gaussian_sigma_to_fwhm
+from astropy.stats import gaussian_fwhm_to_sigma, gaussian_sigma_to_fwhm
+from astropy.table import Table
 from astropy.utils.data import get_pkg_data_filename
 from astropy.utils.metadata.exceptions import MergeConflictWarning
 
@@ -99,6 +100,60 @@ def fake_obs():
 FAKE_CCD_IMAGE = FakeCCDImage(seed=SEED)
 
 
+def _image_of_gaussian_stars(stars, fwhm, sky=100.0, noise=10.0):
+    """
+    Copy of the fake image with its data replaced by Gaussian stars.
+
+    ``stars`` is a list of (x, y, peak) for each star, all of width ``fwhm``
+    in pixels, on a flat sky of ``sky`` with Gaussian noise of ``noise``.
+    """
+    ccd = deepcopy(FAKE_CCD_IMAGE)
+    sigma = fwhm * gaussian_fwhm_to_sigma
+    y, x = np.indices(ccd.data.shape)
+    data = np.full(ccd.data.shape, sky)
+    for x0, y0, peak in stars:
+        data += peak * np.exp(-((x - x0) ** 2 + (y - y0) ** 2) / (2 * sigma**2))
+    rng = np.random.default_rng(SEED)
+    ccd.data = data + rng.normal(0, noise, data.shape)
+    return ccd
+
+
+def _source_list_at(ccd, positions):
+    """
+    Source list of the (x, y) pixel positions, with star_id 0, 1, 2, ...
+    """
+    xs, ys = np.array(positions).T
+    coords = ccd.wcs.pixel_to_world(xs, ys)
+    return SourceListData(
+        input_data=Table(
+            {
+                "star_id": list(range(len(xs))),
+                "xcenter": xs * u.pixel,
+                "ycenter": ys * u.pixel,
+                "ra": coords.ra,
+                "dec": coords.dec,
+            }
+        ),
+        colname_map=None,
+    )
+
+
+def _write_photometry_inputs(tmp_path, photometry_settings, ccd, source_list):
+    """
+    Write an image and its source list, and point the settings at the list.
+
+    Returns the path of the image file.
+    """
+    source_list_file = tmp_path / "source_list.ecsv"
+    source_list.write(source_list_file, overwrite=True)
+    photometry_settings.source_location_settings.source_list_file = str(
+        source_list_file
+    )
+    image_file = tmp_path / "fake_image.fits"
+    ccd.write(image_file, overwrite=True)
+    return image_file
+
+
 # Build default PhotometryOptions for the tests based on the fake image
 @pytest.fixture
 def photometry_apertures():
@@ -177,11 +232,6 @@ class TestAperturePhotometry:
         """
         fake_CCDimage = deepcopy(FAKE_CCD_IMAGE)
         source_list = self.create_source_list()
-        source_list_file = tmp_path / "source_list.ecsv"
-        source_list.write(source_list_file, overwrite=True)
-        photometry_settings.source_location_settings.source_list_file = str(
-            source_list_file
-        )
 
         saturated_source = source_list[0]
         y, x = np.indices(fake_CCDimage.data.shape)
@@ -190,8 +240,9 @@ class TestAperturePhotometry:
         max_adu = photometry_settings.camera.max_data_value.value
         fake_CCDimage.data[is_saturated(dx, dy)] = 2 * max_adu
 
-        image_file = tmp_path / "fake_image.fits"
-        fake_CCDimage.write(image_file, overwrite=True)
+        image_file = _write_photometry_inputs(
+            tmp_path, photometry_settings, fake_CCDimage, source_list
+        )
         return image_file, saturated_source
 
     @staticmethod
@@ -644,6 +695,79 @@ class TestAperturePhotometry:
         assert np.all(phot["saturated"][saturated_row])
         assert np.all(np.isfinite(phot["aperture_net_cnts"][~saturated_row].value))
 
+    def test_profile_width_far_above_image_median_is_bad(
+        self, tmp_path, photometry_settings_for_test
+    ):
+        # Regression test for #782: a faint star 18 pixels from a much
+        # brighter neighbor has a sky-subtracted radial profile that rises
+        # outward, and the Gaussian fit to it returned a width of ~1e5
+        # pixels, which was stored as a measurement. A width more than 3
+        # times the median width in the image is not a measurement, so the
+        # width and the counts of that star should be NaN, as they are for
+        # widths under 1 pixel, while the isolated stars keep their values.
+        fwhm = 6.0
+        isolated = [(100.0, 100.0), (100.0, 300.0), (200.0, 200.0)]
+        crowded = (350.0, 200.0)
+        ccd = _image_of_gaussian_stars(
+            [(x, y, 130) for x, y in isolated + [crowded]]
+            # The neighbor is not in the source list, so it is not rejected
+            # as too close to the faint star.
+            + [(crowded[0] + 18, crowded[1], 20000)],
+            fwhm,
+        )
+        source_list = _source_list_at(ccd, isolated + [crowded])
+        crowded_id = len(isolated)
+
+        photometry_settings_for_test.photometry_apertures = PhotometryApertures(
+            radius=fwhm, gap=4, annulus_width=fwhm, fwhm_estimate=fwhm
+        )
+        photometry_settings_for_test.photometry_optional_settings.fwhm_method = (
+            FwhmMethods.PROFILE
+        )
+        image_file = _write_photometry_inputs(
+            tmp_path, photometry_settings_for_test, ccd, source_list
+        )
+
+        phot, _ = AperturePhotometry(settings=photometry_settings_for_test)(image_file)
+
+        crowded_row = phot["star_id"] == crowded_id
+        assert crowded_row.sum() == 1
+        width_columns = ["fwhm_x", "fwhm_y", "width"]
+        for column in width_columns + ["aperture_net_cnts", "mag_inst"]:
+            assert np.isnan(phot[column][crowded_row].value).all(), column
+            assert np.isfinite(phot[column][~crowded_row].value).all(), column
+        for column in width_columns:
+            np.testing.assert_allclose(phot[column][~crowded_row].value, fwhm, rtol=0.1)
+
+    def test_profile_widths_above_small_fwhm_estimate_are_kept(
+        self, tmp_path, photometry_settings_for_test
+    ):
+        # With fixed apertures and fwhm_estimate left at its default of 1
+        # pixel, the profile method measures stars 6.5 pixels wide well
+        # beyond the 3 pixel radius of the profile. Those widths are good,
+        # so the limit on widths (#782) must not set their counts to NaN.
+        fwhm = 6.5
+        positions = [(100.0, 100.0), (100.0, 300.0), (250.0, 200.0), (400.0, 100.0)]
+        ccd = _image_of_gaussian_stars([(x, y, 2000) for x, y in positions], fwhm)
+        source_list = _source_list_at(ccd, positions)
+
+        photometry_settings_for_test.photometry_apertures = PhotometryApertures(
+            radius=fwhm, gap=4, annulus_width=fwhm, fwhm_estimate=1.0
+        )
+        photometry_settings_for_test.photometry_optional_settings.fwhm_method = (
+            FwhmMethods.PROFILE
+        )
+        image_file = _write_photometry_inputs(
+            tmp_path, photometry_settings_for_test, ccd, source_list
+        )
+
+        phot, _ = AperturePhotometry(settings=photometry_settings_for_test)(image_file)
+
+        assert len(phot) == len(positions)
+        for column in ["fwhm_x", "fwhm_y", "width", "aperture_net_cnts"]:
+            assert np.isfinite(phot[column].value).all(), column
+        np.testing.assert_allclose(phot["width"].value, fwhm, rtol=0.15)
+
     def test_sky_stats_annulus_only_without_outlier_rejection(
         self, tmp_path, photometry_settings_for_test
     ):
@@ -655,20 +779,16 @@ class TestAperturePhotometry:
         # should be computed from the pixels in the annulus only.
         fake_CCDimage = deepcopy(FAKE_CCD_IMAGE)
         source_list = self.create_source_list()
-        source_list_file = tmp_path / "source_list.ecsv"
-        source_list.write(source_list_file, overwrite=True)
 
         phot_options = (
             photometry_settings_for_test.photometry_optional_settings.model_copy()
         )
         phot_options.reject_background_outliers = False
         photometry_settings_for_test.photometry_optional_settings = phot_options
-        photometry_settings_for_test.source_location_settings.source_list_file = str(
-            source_list_file
-        )
 
-        image_file = tmp_path / "fake_image.fits"
-        fake_CCDimage.write(image_file, overwrite=True)
+        image_file = _write_photometry_inputs(
+            tmp_path, photometry_settings_for_test, fake_CCDimage, source_list
+        )
 
         ap_phot = AperturePhotometry(settings=photometry_settings_for_test)
         phot, _ = ap_phot(image_file)

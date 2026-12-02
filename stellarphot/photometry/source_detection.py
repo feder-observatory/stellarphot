@@ -18,6 +18,65 @@ from stellarphot.settings.models import FwhmMethods
 
 __all__ = ["source_detection", "compute_fwhm", "fast_fwhm_from_image"]
 
+# With fit_method="profile", a source's width is bad when it is more than
+# this many times the median width of the usable sources in the same image.
+MAX_PROFILE_WIDTH_OVER_MEDIAN = 3
+
+# The upper limit is only applied when at least this many sources have usable
+# widths; with fewer, one bad width can pull the median far off.
+MIN_WIDTHS_FOR_MEDIAN = 3
+
+
+def bad_fwhm_mask(fwhm_x, fwhm_y, fit_method):
+    """
+    Find the widths from `compute_fwhm` that are not measurements of a star.
+
+    Parameters
+    ----------
+
+    fwhm_x, fwhm_y : array-like of float
+        Width of each source in x and y, in pixels, as returned by
+        `compute_fwhm` for all of the sources in one image.
+
+    fit_method : `stellarphot.settings.FwhmMethods`
+        The method that was passed to `compute_fwhm`.
+
+    Returns
+    -------
+
+    bad : `numpy.ndarray` of bool
+        ``True`` for each source whose width in x or y is under 1 pixel or,
+        with the ``"profile"`` method, more than 3 times the median width of
+        the image's usable sources.
+
+    Notes
+    -----
+    With the ``"profile"`` method, a source whose radial profile rises
+    outward instead of falling (for example a faint star next to a much
+    brighter one) gets a Gaussian width of 1e4 pixels or more. See #782.
+
+    A usable width is one that is finite and not under 1 pixel in both x and
+    y; the width of a source is the mean of its x and y widths. The upper
+    limit is skipped when fewer than 3 sources have usable widths.
+
+    The limit is relative to the other stars in the image, not to the FWHM
+    estimate, because the profile fit can measure a good width well beyond
+    the estimate when the estimate is too small (for example the default of
+    1 pixel on stars 6 pixels wide).
+
+    A width that is NaN is not marked as bad here.
+    """
+    fwhm_x = np.asarray(fwhm_x, dtype=float)
+    fwhm_y = np.asarray(fwhm_y, dtype=float)
+    bad = (fwhm_x < 1) | (fwhm_y < 1)
+    if fit_method == FwhmMethods.PROFILE:
+        width = (fwhm_x + fwhm_y) / 2
+        usable = np.isfinite(width) & ~bad
+        if usable.sum() >= MIN_WIDTHS_FOR_MEDIAN:
+            limit = MAX_PROFILE_WIDTH_OVER_MEDIAN * np.median(width[usable])
+            bad |= (fwhm_x > limit) | (fwhm_y > limit)
+    return bad
+
 
 def compute_fwhm(
     ccd,
@@ -71,7 +130,9 @@ def compute_fwhm(
     -------
 
     fwhm_x, fwhm_y : tuple of np.array float
-        The FWHM of each source in the x and y directions.
+        The FWHM of each source in the x and y directions. These are not
+        screened for values that cannot be a star's width; use
+        ``bad_fwhm_mask`` for that.
 
     """
     data = ccd.data if isinstance(ccd, CCDData) else ccd
