@@ -31,7 +31,7 @@ from stellarphot.settings import (
     PhotometrySettings,
 )
 
-from .source_detection import compute_fwhm, fast_fwhm_from_image
+from .source_detection import bad_fwhm_mask, compute_fwhm, fast_fwhm_from_image
 
 __all__ = [
     "AperturePhotometry",
@@ -244,7 +244,12 @@ def single_image_photometry(
         The output also contains a boolean 'saturated' column that is ``True``
         for sources whose aperture contains one or more saturated (or
         otherwise non-finite) pixels; those sources have their
-        'aperture_net_cnts' set to np.nan.
+        'aperture_net_cnts' set to np.nan. Sources whose measured width is
+        under 1 pixel, or more than 3 times the median width of the sources
+        in the image, have
+        'fwhm_x', 'fwhm_y', 'width' and 'aperture_net_cnts' set to np.nan.
+        Sources with negative net counts also have 'aperture_net_cnts' set
+        to np.nan.
 
     dropped_sources : list
         This of the star_ids of the sources that fell outside the image or were
@@ -714,8 +719,9 @@ def single_image_photometry(
     msg += "DONE."
     logger.info(msg)
 
-    # Deal with bad FWHM values
-    bad_fwhm = (fwhm_x < 1) | (fwhm_y < 1)  # Set bad values to NaN now
+    # Deal with bad FWHM values: set them to NaN now, and the net counts of
+    # those sources to NaN below.
+    bad_fwhm = bad_fwhm_mask(fwhm_x, fwhm_y)
     fwhm_x[bad_fwhm] = np.nan
     fwhm_y[bad_fwhm] = np.nan
     photom["fwhm_x"] = fwhm_x * u.pixel
@@ -723,7 +729,8 @@ def single_image_photometry(
     photom["width"] = ((fwhm_x + fwhm_y) / 2) * u.pixel
     if np.sum(bad_fwhm) > 0:
         logger.info(
-            f"{logline} Bad FWHM values (<1 pixel) for {np.sum(bad_fwhm)} " "sources."
+            f"{logline} Bad FWHM values (under 1 pixel, or more than 3 times "
+            f"the median width in this image) for {np.sum(bad_fwhm)} sources."
         )
 
     # Flag sources with bad counts before computing noise.

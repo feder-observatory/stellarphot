@@ -328,6 +328,12 @@ Bug Fixes
 + In the comparison viewer a target that is also a VSX variable or a
   comparison-catalog star now gets one source-list row instead of two; the
   variable is saved to ``variables.csv`` with the target's ``star_id``. [#750]
++ A star whose width comes out more than 3 times the median width of the
+  stars in the same image is now treated like one with a width under 1
+  pixel, whichever ``fwhm_method`` is used: its ``fwhm_x``, ``fwhm_y``,
+  ``width`` and ``aperture_net_cnts`` are NaN. Such widths, up to 3e5 pixels
+  in ``profile`` mode for a faint star beside a bright one, used to be kept
+  as measurements. [#784]
 + Photometry no longer stops with a ``ValueError`` from photutils when, in
   ``profile`` width mode, a saturated star leaves no unmasked pixels within
   its radial profile. That star's ``fwhm_x`` and ``fwhm_y`` are NaN and the
