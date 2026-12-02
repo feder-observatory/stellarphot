@@ -696,6 +696,31 @@ def test_covariate_mean_ignores_nan():
     np.testing.assert_allclose((model - detrended)[good], expected[good])
 
 
+def test_covariate_mean_ignores_masked_values():
+    # A masked value is missing too, whatever number sits under the mask
+    # (astropy fills masked table entries with large placeholders), and must
+    # not enter the covariate's mean.
+    tmod = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=True, with_width=False, with_spp=False
+    )
+    no_trends = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=False, with_width=False, with_spp=False
+    )
+    airmass = np.ma.masked_array(np.array(tmod.airmass))
+    airmass[3] = np.ma.masked
+    airmass.data[3] = 999999.0
+    tmod.airmass = airmass
+    good = ~airmass.mask
+    coefficient = tmod.params["airmass_trend"].value
+    expected = coefficient * (airmass.data - airmass.data[good].mean())
+
+    model = tmod.model_light_curve()
+
+    np.testing.assert_allclose(
+        (model - no_trends.model_light_curve())[good], expected[good]
+    )
+
+
 def test_fit_recovers_depth_with_uncentered_airmass():
     # The reproduce script of issue #781. Before the covariates were centered,
     # this fit made up for the level shift the airmass trend brought with it

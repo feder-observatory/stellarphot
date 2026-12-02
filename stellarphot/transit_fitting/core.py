@@ -259,12 +259,13 @@ class TransitModelFit:
                            + spp_trend * (spp - mean(spp))
 
     where ``transit`` is one outside transit and each mean is over the
-    finite values of that covariate for the whole night. ``baseline`` is the
-    flux level outside transit. It starts at one and is fit by default; fix
-    it with ``mod.params["baseline"].vary = False``. Because it multiplies
-    the transit, ``rp`` squared is the depth as a fraction of the star's
-    light whatever the level, while a trend coefficient is the change in
-    flux, in the units of ``data``, per unit change in the covariate.
+    finite, unmasked values of that covariate for the whole night.
+    ``baseline`` is the flux level outside transit. It starts at one and is
+    fit by default; fix it with ``mod.params["baseline"].vary = False``.
+    Because it multiplies the transit, ``rp`` squared is the depth as a
+    fraction of the star's light whatever the level, while a trend
+    coefficient is the change in flux, in the units of ``data``, per unit
+    change in the covariate.
 
     Both the baseline and the means are there so that the level of the
     light curve cannot be mistaken for a transit (issue #781). A trend in a
@@ -473,8 +474,8 @@ class TransitModelFit:
         Returns
         -------
         `numpy.ndarray` or None
-            The covariate minus the mean of its finite values, or ``None`` if
-            the covariate is not set.
+            The covariate minus the mean of its finite, unmasked values, or
+            ``None`` if the covariate is not set.
 
         Notes
         -----
@@ -488,17 +489,21 @@ class TransitModelFit:
         ``setup_model`` is handled the same way as one set before it. Values
         that are not finite are left out of the mean: one missing value then
         makes the model NaN at that point only, rather than at every point.
+        Masked values of a masked array are left out of the mean as well.
+        The number under a mask is otherwise used as it is, as it always
+        has been.
         """
         value = getattr(self, name)
         if value is None:
             return None
 
+        masked = np.ma.getmaskarray(value)
         value = np.asarray(value, dtype=float)
-        finite = np.isfinite(value)
-        if not finite.any():
+        usable = np.isfinite(value) & ~masked
+        if not usable.any():
             # No mean to subtract; every point of the trend is undefined.
             return value
-        return value - value[finite].mean()
+        return value - value[usable].mean()
 
     def _trend_covariates(self):
         """
@@ -826,15 +831,14 @@ class TransitModelFit:
         the value means the data did not measure one. A missing uncertainty
         is flagged in the same way; lmfit gives none when, for example, the
         fit ends on an orbit that misses the star. The comparison is not
-        made for the other parameters. For ``t0``, ``baseline`` and the
-        trend coefficients it says nothing: one is a date, one is near one
-        by construction, and zero is a proper value for a trend. A good fit
-        with ``inclination`` at 90 degrees usually comes with an
-        uncertainty of thousands of degrees or more, because tipping the
-        orbit slightly away from edge-on barely changes the light curve.
-        And ``a``, which is tied to the inclination, is often less certain
-        than its own value in a fit of a shallow transit that has the depth
-        right.
+        made for the other parameters. For ``t0`` and the trend
+        coefficients it says nothing: one is a date, and zero is a proper
+        value for a trend. A good fit with ``inclination`` at 90 degrees
+        usually comes with an uncertainty of thousands of degrees or more,
+        because tipping the orbit slightly away from edge-on barely changes
+        the light curve. And ``a``, which is tied to the inclination, is
+        often less certain than its own value in a fit of a shallow transit
+        that has the depth right.
 
         When the lowest-BIC fit is flagged, ``apply_best`` applies nothing:
         ``params``, ``fit_result``, ``fit_redchi`` and
