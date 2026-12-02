@@ -66,6 +66,12 @@ def calc_aij_relative_flux(
         The return type depends on the value of ``in_place``. If it is
         ``False``, then the new columns are returned as a separate table,
         otherwise the columns are simply added to the input table.
+
+    Notes
+    -----
+    The errors are computed from the ``noise_cnts`` column, which must be in
+    the same units as the counts, so that ``relative_flux_error`` has no
+    units.
     """
 
     # Match comparison star list to instrumental magnitude information
@@ -156,7 +162,10 @@ def calc_aij_relative_flux(
             "position at even one time."
         )
 
-    error_column_name = "noise_electrons"
+    # The noise must be in the same units as the counts so that the relative
+    # flux error has no units. PhotometryData requires noise_cnts to have the
+    # same units as aperture_net_cnts; noise_electrons is larger by the gain.
+    error_column_name = "noise_cnts"
     # Calculate comp star counts for each time
 
     # Make a small table with just counts, errors and time for all of the comparison

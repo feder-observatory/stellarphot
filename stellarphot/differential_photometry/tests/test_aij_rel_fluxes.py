@@ -13,9 +13,77 @@ from stellarphot.differential_photometry.aij_rel_fluxes import (
     calc_aij_relative_flux,
 )
 
+# Camera gain used to build the test photometry, in electron / adu. It is
+# not 1 so that mixing up noise in electrons with noise in ADU shows up.
+GAIN = 1.5
+
 
 def _repeat(array, count):
     return np.concatenate([array for _ in range(count)])
+
+
+def _photometry_table(fluxes, noise_electrons, n_times):
+    """
+    Make photometry data for several stars measured at several times.
+
+    Parameters
+    ----------
+    fluxes : `astropy.units.Quantity`
+        Net counts of each star, in ADU; the same at every time.
+
+    noise_electrons : `astropy.units.Quantity`
+        Noise of each star, in electrons; the same at every time.
+
+    n_times : int
+        Number of times (images), 30 seconds apart.
+
+    Returns
+    -------
+    `stellarphot.PhotometryData`
+        Table sorted by time, with star_id running from 1 to the number of
+        stars and the noise in ADU (``noise_cnts``) computed with `GAIN`.
+    """
+    n_stars = len(fluxes)
+    times = Time("2018-06-25T01:00:00", format="isot", scale="utc")
+    times = times + np.arange(n_times) * 30 * u.second
+    times = times.value
+
+    star_ra = 250.0 * u.degree + np.arange(n_stars) * 10 * u.arcmin
+    star_dec = np.array([45.0] * n_stars) * u.degree
+    noise_cnts = noise_electrons.to_value(u.electron) / GAIN * u.adu
+    star_ids = np.arange(1, n_stars + 1, dtype="int")
+
+    raw_table = Table(
+        data=[
+            np.sort(_repeat(times, n_stars)),
+            _repeat(star_ra, n_times),
+            _repeat(star_dec, n_times),
+            _repeat(fluxes, n_times),
+            _repeat(noise_electrons, n_times),
+            _repeat(noise_cnts, n_times),
+            _repeat(star_ids, n_times),
+        ],
+        names=[
+            "date-obs",
+            "ra",
+            "dec",
+            "aperture_net_cnts",
+            "noise_electrons",
+            "noise_cnts",
+            "star_id",
+        ],
+        units=[
+            None,
+            u.degree,
+            u.degree,
+            u.adu,
+            u.electron,
+            u.adu,
+            None,
+        ],
+    )
+
+    return PhotometryData(raw_table)
 
 
 def _raw_photometry_table():
@@ -24,19 +92,13 @@ def _raw_photometry_table():
     for use in tests.
     """
 
+    # Ten times and four stars
     n_times = 10
-    n_stars = 4
-    # How about ten times...
-    times = Time("2018-06-25T01:00:00", format="isot", scale="utc")
-    times = times + np.arange(n_times) * 30 * u.second
-    times = times.value
-
-    # and four stars
-    star_ra = 250.0 * u.degree + np.arange(n_stars) * 10 * u.arcmin
-    star_dec = np.array([45.0] * n_stars) * u.degree
     fluxes = np.array([10000.0, 20000, 30000, 40000]) * u.adu
-    errors = (np.sqrt(fluxes.value) + 50) * u.electron
-    star_ids = np.arange(1, 5, dtype="int")
+    errors_electrons = (np.sqrt(fluxes.value) + 50) * u.electron
+    # The relative flux error is built from the noise in the same units as
+    # the counts, ADU.
+    errors = errors_electrons.value / GAIN * u.adu
 
     # Stars 2, 3 and 4 will be the comparison stars
     comp_stars = np.array([0, 1, 1, 1])
@@ -61,34 +123,7 @@ def _raw_photometry_table():
         )
     )
 
-    raw_table = Table(
-        data=[
-            np.sort(_repeat(times, n_stars)),
-            _repeat(star_ra, n_times),
-            _repeat(star_dec, n_times),
-            _repeat(fluxes, n_times),
-            _repeat(errors, n_times),
-            _repeat(star_ids, n_times),
-        ],
-        names=[
-            "date-obs",
-            "ra",
-            "dec",
-            "aperture_net_cnts",
-            "noise_electrons",
-            "star_id",
-        ],
-        units=[
-            None,
-            u.degree,
-            u.degree,
-            u.adu,
-            u.electron,
-            None,
-        ],
-    )
-
-    photom = PhotometryData(raw_table)
+    photom = _photometry_table(fluxes, errors_electrons, n_times)
     # MAKE SURE to return photom, not raw_table, below to trigger the bug
     # https://github.com/feder-observatory/stellarphot/issues/421
     # in which, it turns out, QTable columns with units cannot be aggregated.
@@ -193,11 +228,13 @@ def test_comp_star_error_uses_self_excluded_ensemble():
 
     # Hand-computed expectation for star 2, a comparison star whose
     # comparison ensemble is stars 3 and 4. These values match the ones
-    # in _raw_photometry_table.
+    # in _raw_photometry_table; the noise is in ADU, like the counts.
     flux_2 = 20000.0
-    error_2 = np.sqrt(flux_2) + 50
+    error_2 = (np.sqrt(flux_2) + 50) / GAIN
     comp_total = 30000.0 + 40000.0
-    comp_error = np.sqrt((np.sqrt(30000.0) + 50) ** 2 + (np.sqrt(40000.0) + 50) ** 2)
+    comp_error = (
+        np.sqrt((np.sqrt(30000.0) + 50) ** 2 + (np.sqrt(40000.0) + 50) ** 2) / GAIN
+    )
     expected_error_2 = (
         flux_2
         / comp_total
@@ -206,12 +243,46 @@ def test_comp_star_error_uses_self_excluded_ensemble():
 
     star_2 = output["star_id"] == 2
     np.testing.assert_allclose(
-        output["relative_flux_error"][star_2].value, expected_error_2
+        output["relative_flux_error"][star_2].to_value(u.dimensionless_unscaled),
+        expected_error_2,
     )
     # The SNR should be consistent with the flux and error columns.
     np.testing.assert_allclose(
         output["relative_flux_snr"][star_2],
         (output["relative_flux"][star_2] / output["relative_flux_error"][star_2]),
+    )
+
+
+def test_relative_flux_error_matches_target_snr():
+    # Regression test for #780 -- the relative flux error was built from the
+    # noise in electrons divided by counts in ADU, so it had unit
+    # electron / adu and was too large by the camera gain. With comparison
+    # stars so bright that they add almost no noise, the fractional error of
+    # the target's relative flux should be one over the target's own
+    # signal-to-noise ratio.
+    counts = np.array([10000.0, 4e6, 5e6, 6e6]) * u.adu  # star 1 is the target
+    # Pure photon noise, in electrons
+    noise_electrons = np.sqrt(GAIN * counts.value) * u.electron
+    # Signal-to-noise ratio as single_image_photometry computes it
+    snr = GAIN * counts.value / noise_electrons.value
+
+    photom = _photometry_table(counts, noise_electrons, n_times=3)
+    output = calc_aij_relative_flux(photom, photom[1:4], in_place=False)
+
+    assert output["relative_flux_error"].unit.is_equivalent(u.dimensionless_unscaled)
+
+    target = output["star_id"] == 1
+    fractional_error = (
+        output["relative_flux_error"][target] / output["relative_flux"][target]
+    )
+    # The comparison stars change the fractional error by about 0.03%.
+    np.testing.assert_allclose(
+        fractional_error.to_value(u.dimensionless_unscaled), 1 / snr[0], rtol=1e-3
+    )
+    np.testing.assert_allclose(
+        output["relative_flux_snr"][target].to_value(u.dimensionless_unscaled),
+        snr[0],
+        rtol=1e-3,
     )
 
 
