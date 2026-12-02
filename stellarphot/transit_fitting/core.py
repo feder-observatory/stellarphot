@@ -1,9 +1,11 @@
 import itertools
+import warnings
 
 import numpy as np
 from astropy import units as u
 from astropy.table import Table
 from astropy.utils import minversion
+from astropy.utils.exceptions import AstropyUserWarning
 from pydantic import BaseModel
 
 from ..utils.fit_diagnostics import excess_scatter, quoted_redchi
@@ -71,7 +73,9 @@ def _default_params():
 
     Trend fitting is opt-in: the trend coefficients start with
     ``vary=False`` and are only fit if the user (or
-    `~stellarphot.transit_fitting.TransitModelOptions`) turns them on.
+    `~stellarphot.transit_fitting.TransitModelOptions`) turns them on. The
+    baseline level is the other way around: it is fit unless the user fixes
+    it.
     """
     params = lmfit.Parameters()
     params.add("t0", value=0.0, vary=True)
@@ -81,10 +85,125 @@ def _default_params():
     params.add("inclination", value=90.0, vary=True, min=50, max=90)
     params.add("limb_u1", value=0.3, vary=False)
     params.add("limb_u2", value=0.3, vary=False)
+    params.add("baseline", value=1.0, vary=True)
     params.add("airmass_trend", value=0.0, vary=False)
     params.add("width_trend", value=0.0, vary=False)
     params.add("spp_trend", value=0.0, vary=False)
     return params
+
+
+# How close to one of its limits a fitted parameter has to end to count as
+# being at that limit, as a fraction of the limit's size (or of the allowed
+# range, if that is smaller).
+_LIMIT_TOLERANCE = 0.1
+
+# The same for a limit of exactly zero, which has no size to take a fraction
+# of. Measured: the fitter leaves a parameter it has pushed against a limit
+# of zero within 1e-17 of it or closer, while a real trend coefficient is
+# rarely below 1e-8 (flux per count of sky).
+_ZERO_LIMIT_TOLERANCE = 1e-12
+
+# A fitted baseline further than this from one, or a fitted ``a`` below
+# _MIN_PLAUSIBLE_A, marks a fit that has explained a drift in the data as
+# part of a long, deep transit and not as a trend.
+_BASELINE_TOLERANCE = 0.02
+_MIN_PLAUSIBLE_A = 2.0
+
+
+def _fit_problems(params):
+    """
+    Find the signs that a transit fit cannot be trusted.
+
+    Parameters
+    ----------
+    params : `lmfit.Parameters`
+        The parameters as a fit left them: values, uncertainties, limits and
+        which of them were fit.
+
+    Returns
+    -------
+    at_limit : list of str
+        Names of the fitted parameters that ended at one of their limits.
+
+    large_uncertainty : list of str
+        ``["rp"]`` if ``rp`` was fit and its uncertainty is larger than its
+        value or is missing, otherwise empty.
+
+    implausible : list of str
+        ``"baseline"`` if it was fit and ended more than 2% from one, and
+        ``"a"`` if it was fit and ended below 2.
+
+    reasons : list of str
+        One phrase per problem found, saying what it is in plain words.
+
+    Notes
+    -----
+    The rule, and the reasons for it, are in the Notes of
+    `TransitModelFit.compare_detrend_options`.
+    """
+    at_limit = []
+    large_uncertainty = []
+    implausible = []
+    reasons = []
+
+    for name, param in params.items():
+        if not param.vary:
+            continue
+
+        for which, limit in (("lower", param.min), ("upper", param.max)):
+            if not np.isfinite(limit):
+                continue
+            if name == "inclination" and limit == 90:
+                # A planet that crosses the middle of the star.
+                continue
+            if limit == 0:
+                tolerance = _ZERO_LIMIT_TOLERANCE
+            else:
+                tolerance = _LIMIT_TOLERANCE * min(param.max - param.min, abs(limit))
+            if abs(param.value - limit) <= tolerance:
+                at_limit.append(name)
+                reasons.append(
+                    f"{name} ended at its {which} limit "
+                    f"({param.value:.4g}, limit {limit:.4g})"
+                )
+                break
+
+    rp = params["rp"]
+    if rp.vary:
+        if rp.stderr is None or not np.isfinite(rp.stderr):
+            large_uncertainty.append("rp")
+            reasons.append("the fit could not give an uncertainty for rp")
+        elif rp.stderr > abs(rp.value):
+            large_uncertainty.append("rp")
+            reasons.append(
+                f"the uncertainty of rp ({rp.stderr:.4g}) is larger than its "
+                f"value ({rp.value:.4g})"
+            )
+
+    baseline = params["baseline"]
+    if baseline.vary and abs(baseline.value - 1) > _BASELINE_TOLERANCE:
+        implausible.append("baseline")
+        reasons.append(
+            f"the baseline ({baseline.value:.4g}) is more than "
+            f"{_BASELINE_TOLERANCE:.0%} from one, the level the light curve "
+            "was normalized to outside transit"
+        )
+    a = params["a"]
+    if a.vary and a.value < _MIN_PLAUSIBLE_A:
+        implausible.append("a")
+        reasons.append(
+            f"a ({a.value:.4g}) is below {_MIN_PLAUSIBLE_A:g}, an orbit "
+            "almost touching the star"
+        )
+
+    return at_limit, large_uncertainty, implausible, reasons
+
+
+def _describe_trends(trends):
+    """
+    Name a combination of trends in words, e.g. ``"airmass + width"``.
+    """
+    return " + ".join(trends) if trends else "no trends"
 
 
 class TransitModelOptions(BaseModel):
@@ -114,8 +233,9 @@ class TransitModelFit:
         The transit model parameters: ``t0``, ``period``, ``rp`` (planet
         radius in stellar radii), ``a`` (orbital radius in stellar radii),
         ``inclination`` (degrees), ``limb_u1``/``limb_u2`` (quadratic
-        limb-darkening coefficients) and the linear trend coefficients
-        ``airmass_trend``, ``width_trend`` and ``spp_trend``. Read or set
+        limb-darkening coefficients), ``baseline`` (the flux level outside
+        transit) and the linear trend coefficients ``airmass_trend``,
+        ``width_trend`` and ``spp_trend``. Read or set
         values, bounds and whether a parameter is fit through the standard
         lmfit attributes, e.g. ``mod.params["rp"].value``,
         ``mod.params["t0"].vary``, ``mod.params["a"].min`` and, after a
@@ -142,7 +262,8 @@ class TransitModelFit:
         ``compare_detrend_options()`` alone does not update them, since it
         fits each candidate combination directly; called with
         ``apply_best=True`` it does, because it finishes by calling ``fit``
-        on the winning combination.
+        on the combination it applies (it applies none, and calls nothing,
+        when the lowest-BIC fit is flagged as untrustworthy).
 
     times, airmass, width, spp, data, weights : array-like or None
         Independent variables and data for the fit; see the property
@@ -157,6 +278,35 @@ class TransitModelFit:
     set. Enable them via `TransitModelOptions`, directly (e.g.
     ``mod.params["airmass_trend"].vary = True``) or with
     ``compare_detrend_options(apply_best=True)``.
+
+    The model flux is::
+
+        baseline * transit + airmass_trend * (airmass - mean(airmass))
+                           + width_trend * (width - mean(width))
+                           + spp_trend * (spp - mean(spp))
+
+    where ``transit`` is one outside transit and each mean is over the
+    finite, unmasked values of that covariate for the whole night.
+    ``baseline`` is the flux level outside transit. It starts at one and is
+    fit by default; fix it with ``mod.params["baseline"].vary = False``.
+    Because it multiplies the transit, ``rp`` squared is the depth as a
+    fraction of the star's light whatever the level, while a trend
+    coefficient is the change in flux, in the units of ``data``, per unit
+    change in the covariate.
+
+    Both the baseline and the means are there so that the level of the
+    light curve cannot be mistaken for a transit (issue #781). A trend in a
+    covariate as measured (airmass between 1.2 and 1.4, say) would raise or
+    lower the whole model by the coefficient times the covariate's mean,
+    and a fit with no level of its own made up the difference with a
+    deeper, longer transit. Subtracting the means removes most of that but
+    not all of it: data are usually normalized over the points outside
+    transit, the means are over every point, and the two differ unless the
+    transit sits in the middle of the night. The free baseline takes up the
+    rest. The means are still needed with it: they keep ``baseline`` at the
+    level of the light curve itself, which is the level the depth is a
+    fraction of, and not at the level extrapolated to where each covariate
+    would be zero.
 
     The parameter uncertainties of a weighted fit are measured against the
     flux errors as quoted (``weights = 1 / error``): lmfit's default of
@@ -339,13 +489,74 @@ class TransitModelFit:
             )
         self._data = value
 
+    def _centered_covariate(self, name):
+        """
+        A trend covariate measured from its own mean.
+
+        Parameters
+        ----------
+        name : str
+            Which covariate: ``"airmass"``, ``"width"`` or ``"spp"``.
+
+        Returns
+        -------
+        `numpy.ndarray` or None
+            The covariate minus the mean of its finite, unmasked values, or
+            ``None`` if the covariate is not set.
+
+        Notes
+        -----
+        Every use of a covariate (fitting, the model light curve and
+        detrending) goes through this method, so they all subtract the same
+        mean; see the class Notes for why it is subtracted at all (issue
+        #781).
+
+        The mean is computed from the covariate as it is at the time of the
+        call rather than stored, so a covariate set or replaced after
+        ``setup_model`` is handled the same way as one set before it. Values
+        that are not finite are left out of the mean: one missing value then
+        makes the model NaN at that point only, rather than at every point.
+        Masked values of a masked array are left out of the mean as well.
+        The number under a mask is otherwise used as it is, as it always
+        has been.
+        """
+        value = getattr(self, name)
+        if value is None:
+            return None
+
+        masked = np.ma.getmaskarray(value)
+        value = np.asarray(value, dtype=float)
+        usable = np.isfinite(value) & ~masked
+        if not usable.any():
+            # No mean to subtract; every point of the trend is undefined.
+            return value
+        return value - value[usable].mean()
+
+    def _trend_covariates(self):
+        """
+        The centered covariates in the order ``_model_flux`` takes them
+        (airmass, width, spp), with zeros standing in for any that is not
+        set so that its trend contributes nothing.
+        """
+        centered = []
+        for name in self._all_detrend_params:
+            covariate = self._centered_covariate(name)
+            if covariate is None:
+                covariate = np.zeros(len(self.times))
+            centered.append(covariate)
+        return centered
+
     def _model_flux(self, params, airmass, width, spp):
         """
-        Evaluate the model flux (transit plus additive linear trends) for the
-        given parameters at the times currently set on the pytransit model.
+        Evaluate the model flux (the transit times the baseline level, plus
+        additive linear trends) for the given parameters at the times
+        currently set on the pytransit model.
+
+        ``airmass``, ``width`` and ``spp`` are the centered covariates, as
+        returned by ``_trend_covariates``.
         """
         p = params.valuesdict()
-        flux = self._transit_model.evaluate(
+        flux = p["baseline"] * self._transit_model.evaluate(
             k=p["rp"],
             ldc=[p["limb_u1"], p["limb_u2"]],
             t0=p["t0"],
@@ -369,18 +580,14 @@ class TransitModelFit:
         The fit runs on a copy of ``params``, so neither the input nor any
         instance state is modified. For each covariate that is not set, the
         corresponding trend parameter is forced to zero (and not varied) on
-        that copy and an all-zero covariate is substituted.
+        that copy and an all-zero covariate is substituted. The covariates
+        that are set are centered on their means; see ``_centered_covariate``.
         """
         params = params.copy()
 
-        covariates = {}
         for name in self._all_detrend_params:
-            value = getattr(self, name)
-            if value is None:
+            if getattr(self, name) is None:
                 params[f"{name}_trend"].set(value=0.0, vary=False)
-                covariates[name] = np.zeros(len(self.times))
-            else:
-                covariates[name] = np.asarray(value, dtype=float)
 
         weights = self.weights if self.weights is not None else 1.0
 
@@ -396,12 +603,7 @@ class TransitModelFit:
             params,
             method="least_squares",
             scale_covar=self.weights is None,
-            args=(
-                covariates["airmass"],
-                covariates["width"],
-                covariates["spp"],
-                weights,
-            ),
+            args=(*self._trend_covariates(), weights),
         )
 
     def setup_model(
@@ -590,26 +792,104 @@ class TransitModelFit:
 
     def compare_detrend_options(self, apply_best=False):
         """
-        Compare, via the Bayesian Information Criterion, fits with every
-        on/off combination of the trend parameters whose covariate is set.
+        Compare fits with every combination of trends by their BIC.
 
-        Each candidate fit runs on a copy of ``params`` — with the trends in
-        the combination varying, and the others fixed at zero — so this
-        method does not change the state of the model.
+        A fit is run for every on/off combination of the trend parameters
+        whose covariate is set, ranked by the Bayesian Information
+        Criterion, and flagged if it cannot be trusted. Each candidate fit
+        runs on a copy of ``params`` — with the trends in the combination
+        varying, and the others fixed at zero — so this method does not
+        change the state of the model unless ``apply_best`` is set.
 
         Parameters
         ----------
         apply_best : bool, optional
             If True, apply the lowest-BIC combination to ``params`` (each
-            trend in the winning combination is varied, the others are
-            zeroed and fixed) and run ``fit``.
+            trend in it is varied, the others are zeroed and fixed) and run
+            ``fit`` -- unless that combination's fit is flagged, in which
+            case nothing is applied.
 
         Returns
         -------
         `astropy.table.Table`
-            One row per combination with a bool column per available trend
-            (``airmass``, ``width``, ``spp``) and a ``BIC`` column, sorted
-            by ascending BIC (best first).
+            One row per combination, sorted by ascending BIC (lowest
+            first), with a bool column per available trend (``airmass``,
+            ``width``, ``spp``), a ``BIC`` column and three string columns
+            that flag a fit. ``at_limit`` names the parameters that ended at
+            one of their limits, separated by commas. ``large_uncertainty``
+            is ``"rp"`` if the uncertainty of ``rp`` is larger than its
+            value, or missing. ``implausible`` names ``baseline`` if it
+            ended more than 2% from one and ``a`` if it ended below 2. All
+            three columns are empty for a fit with none of these problems.
+
+        Warns
+        -----
+        `~astropy.utils.exceptions.AstropyUserWarning`
+            If ``apply_best`` is True and the lowest-BIC combination's fit
+            is flagged. The message names the combination and says what is
+            wrong with its fit.
+
+        Notes
+        -----
+        A low BIC says only that a combination follows the data closely. It
+        can do that with a transit that is not believable -- typically by
+        running the planet's radius up to the largest value allowed -- so
+        each fit is also checked in three ways (issue #781).
+
+        At a limit: a parameter that was fit is flagged when it ends within
+        a tenth of the limit's own size from that limit, or within a tenth
+        of the allowed range if that is smaller. With the default limits
+        that is ``rp`` of 0.451 or more, or 0.011 or less; ``a`` of 1.1 or
+        less; and ``inclination`` of 54 degrees or less. Near counts, not
+        only exactly on, because the fitter closes in on a limit without
+        always reaching it. The tolerance scales with the limit so that a
+        real, shallow transit (``rp`` of 0.05, say) is not taken to be at
+        the lower limit of 0.01, and falls back on the range for a
+        parameter like ``t0``, whose size depends on where the calendar
+        starts. A limit of exactly zero has no size, so there the parameter
+        must end within 1e-12 of it; the fitter stops much closer than that
+        when it has pushed a parameter against zero. An ``inclination`` at
+        an upper limit of 90 degrees is never flagged: that is a planet
+        crossing the middle of the star, and angles beyond 90 only repeat
+        the ones below it. Parameters that are held fixed, or that have no
+        limits (``baseline``, unless it is given some), are not checked.
+
+        Uncertainty larger than the value: checked for ``rp`` only, when it
+        is fit. Zero there means no planet, so an uncertainty larger than
+        the value means the data did not measure one. A missing uncertainty
+        is flagged in the same way; lmfit gives none when, for example, the
+        fit ends on an orbit that misses the star. The comparison is not
+        made for the other parameters. For ``t0`` and the trend
+        coefficients it says nothing: one is a date, and zero is a proper
+        value for a trend. A good fit with ``inclination`` at 90 degrees
+        usually comes with an uncertainty of thousands of degrees or more,
+        because tipping the orbit slightly away from edge-on barely changes
+        the light curve. And ``a``, which is tied to the inclination, is
+        often less certain than its own value in a fit of a shallow transit
+        that has the depth right.
+
+        Implausible values: with the baseline free, a fit can explain a
+        slow drift in the data without any trend, by raising the baseline
+        and stretching the transit until it covers most of the night. That
+        fit has one parameter fewer than the right one, so on a shallow
+        transit, or one with only ingress or egress observed, it can have
+        the lowest BIC. It shows up as a ``baseline`` well away from one
+        and a small ``a`` (a long transit needs an orbit close to the
+        star). A fitted ``baseline`` more than 2% from one is flagged, and
+        so is a fitted ``a`` below 2. In simulated nights these caught
+        most such fits and none of the good ones. The baseline check
+        assumes the light curve was normalized to one outside transit.
+
+        When the lowest-BIC fit is flagged, ``apply_best`` applies nothing:
+        ``params``, ``fit_result``, ``fit_redchi`` and
+        ``fit_excess_scatter`` are left exactly as they were. It does not
+        fall back on the next combination in the table, because a
+        combination that fits the data worse and passes the checks is not
+        thereby right; in trials it often left out a trend that was really
+        there and gave a transit of the wrong depth. The table lists every
+        combination with its flags. To use one of them, turn its trends on
+        by hand (``params["airmass_trend"].vary = True``, and so on) and
+        call ``fit``.
         """
         if self.times is None:
             raise ValueError("The times must be set before trying to fit.")
@@ -622,7 +902,8 @@ class TransitModelFit:
             if name in self._detrend_parameters
         ]
 
-        rows = []
+        # One (table row, reasons not to trust the fit) pair per combination.
+        candidates = []
         for combo in itertools.product([False, True], repeat=len(available)):
             params = self.params.copy()
             for name, enabled in zip(available, combo, strict=True):
@@ -632,22 +913,42 @@ class TransitModelFit:
                     params[f"{name}_trend"].set(value=0.0, vary=False)
 
             result = self._run_fit(params)
+            at_limit, large_uncertainty, implausible, reasons = _fit_problems(
+                result.params
+            )
 
             row = dict(zip(available, combo, strict=True))
             row["BIC"] = result.bic
-            rows.append(row)
+            row["at_limit"] = ", ".join(at_limit)
+            row["large_uncertainty"] = ", ".join(large_uncertainty)
+            row["implausible"] = ", ".join(implausible)
+            candidates.append((row, reasons))
 
-        comparison = Table(rows=rows)
-        comparison.sort("BIC")
+        candidates.sort(key=lambda candidate: candidate[0]["BIC"])
+        comparison = Table(rows=[row for row, _ in candidates])
 
         if apply_best:
-            best = comparison[0]
-            for name in available:
-                if best[name]:
-                    self.params[f"{name}_trend"].vary = True
-                else:
-                    self.params[f"{name}_trend"].set(value=0.0, vary=False)
-            self.fit()
+            best, reasons = candidates[0]
+            if reasons:
+                trends = _describe_trends([name for name in available if best[name]])
+                warnings.warn(
+                    "Nothing was applied. The combination of trends with the "
+                    f"lowest BIC ({trends}) gave a fit that cannot be trusted: "
+                    f"{'; '.join(reasons)}. The parameters and any earlier fit "
+                    "are as they were. The table that is returned lists every "
+                    "combination and flags the fits that have a problem; to "
+                    "use one of them, turn its trends on by hand and call "
+                    "fit().",
+                    AstropyUserWarning,
+                    stacklevel=2,
+                )
+            else:
+                for name in available:
+                    if best[name]:
+                        self.params[f"{name}_trend"].vary = True
+                    else:
+                        self.params[f"{name}_trend"].set(value=0.0, vary=False)
+                self.fit()
 
         return comparison
 
@@ -659,10 +960,12 @@ class TransitModelFit:
         elif isinstance(detrend_by, str):
             detrend_by = [detrend_by]
 
+        # The same centered covariate the model was built with, so that
+        # detrending removes exactly the trend the model added.
         detrended = model.copy()
         for trend in detrend_by:
             detrended = detrended - (
-                self.params[f"{trend}_trend"].value * getattr(self, trend)
+                self.params[f"{trend}_trend"].value * self._centered_covariate(trend)
             )
 
         return detrended
@@ -689,6 +992,13 @@ class TransitModelFit:
 
         data : array-like
             Data light curve, detrended if requested.
+
+        Notes
+        -----
+        Detrending subtracts the fitted trends and nothing else. The
+        detrended data therefore sit at the fitted ``baseline`` outside
+        transit, as the detrended model does, and not at one; divide both by
+        ``params["baseline"].value`` for a light curve normalized to one.
         """
         data = data if data is not None else self.data
 
@@ -706,9 +1016,10 @@ class TransitModelFit:
         ----------
         at_times : array-like
             Times at which to calculate the model. If not provided, the
-            times used for fitting will be used. Because the airmass/width/spp
-            trend covariates are reused as-is, ``at_times`` must have the same
-            length as the model's times; a mismatched length raises
+            times used for fitting will be used. The trends are calculated
+            from the airmass, width and sky covariates set on the model,
+            which belong to the model's own times, so ``at_times`` must have
+            the same length as those times; a mismatched length raises
             ``ValueError``.
 
         detrend_by : str or list of str
@@ -719,17 +1030,15 @@ class TransitModelFit:
         Returns
         -------
         model : array-like
-            Model light curve.
+            Model light curve: ``baseline`` times the transit, plus the
+            trends that were not removed.
         """
         if self.times is None:
             raise ValueError(
                 "The times must be set before computing a model light curve."
             )
 
-        zeros = np.zeros(len(self.times))
-        airmass = self.airmass if self.airmass is not None else zeros
-        width = self.width if self.width is not None else zeros
-        spp = self.spp if self.spp is not None else zeros
+        airmass, width, spp = self._trend_covariates()
 
         if at_times is not None:
             at_times = np.asarray(at_times, dtype=float)
