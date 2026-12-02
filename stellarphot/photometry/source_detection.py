@@ -57,7 +57,9 @@ def bad_fwhm_mask(fwhm_x, fwhm_y, fit_method):
 
     A usable width is one that is finite and not under 1 pixel in both x and
     y; the width of a source is the mean of its x and y widths. The upper
-    limit is skipped when fewer than 3 sources have usable widths.
+    limit is skipped when fewer than 3 sources have usable widths. Widths that
+    are too large still count toward the median, so the limit stops working
+    when half or more of an image's widths are too large.
 
     The limit is relative to the other stars in the image, not to the FWHM
     estimate, because the profile fit can measure a good width well beyond
