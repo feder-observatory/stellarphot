@@ -1024,6 +1024,7 @@ def test_compare_detrend_options_table_shape():
         "BIC",
         "at_limit",
         "large_uncertainty",
+        "implausible",
     ]
 
     bic = np.asarray(table["BIC"])
@@ -1206,7 +1207,10 @@ def _fitted_params(**changes):
         ),
         # The baseline has no limits unless the user gives it some.
         pytest.param(
-            {"baseline": dict(value=0.93, stderr=0.001)}, [], [], id="baseline off one"
+            {"baseline": dict(value=1.015, stderr=0.001)},
+            [],
+            [],
+            id="baseline off one",
         ),
         pytest.param(
             {"baseline": dict(min=0.95, max=1.05, value=0.951)},
@@ -1226,14 +1230,61 @@ def _fitted_params(**changes):
 def test_fit_problems(changes, at_limit, large_uncertainty):
     from stellarphot.transit_fitting import core
 
-    found_at_limit, found_large_uncertainty, reasons = core._fit_problems(
+    found_at_limit, found_large_uncertainty, implausible, reasons = core._fit_problems(
         _fitted_params(**changes)
     )
 
     assert found_at_limit == at_limit
     assert found_large_uncertainty == large_uncertainty
     # One explanation for each problem found.
-    assert len(reasons) == len(at_limit) + len(large_uncertainty)
+    assert len(reasons) == len(at_limit) + len(large_uncertainty) + len(implausible)
+
+
+@pytest.mark.parametrize(
+    "changes, implausible",
+    [
+        pytest.param({}, [], id="good fit"),
+        # With the baseline free, a fit can explain a drift without a trend
+        # by raising the baseline and stretching the transit over the night,
+        # which needs an orbit almost touching the star. The first case is a
+        # fit of a simulated ingress-only night with a true depth of 5 ppt.
+        pytest.param(
+            {
+                "rp": dict(value=0.363, stderr=0.022),
+                "a": dict(value=1.33, stderr=0.05),
+                "baseline": dict(value=1.169, stderr=0.02),
+            },
+            ["baseline", "a"],
+            id="drift fit as a long, deep transit",
+        ),
+        pytest.param(
+            {"baseline": dict(value=1.021, stderr=0.001)}, ["baseline"], id="high"
+        ),
+        pytest.param(
+            {"baseline": dict(value=0.93, stderr=0.001)}, ["baseline"], id="low"
+        ),
+        pytest.param({"baseline": dict(value=1.019, stderr=0.001)}, [], id="within 2%"),
+        pytest.param({"a": dict(value=1.9, stderr=0.1)}, ["a"], id="a below 2"),
+        # WASP-12 b, one of the closest-in planets known, has a near 3.
+        pytest.param({"a": dict(value=3.0, stderr=0.1)}, [], id="very close planet"),
+        # Where a parameter was put by hand says nothing about the fit.
+        pytest.param(
+            {
+                "baseline": dict(value=0.9, vary=False),
+                "a": dict(value=1.5, vary=False),
+            },
+            [],
+            id="fixed parameters",
+        ),
+    ],
+)
+def test_fit_problems_implausible_values(changes, implausible):
+    from stellarphot.transit_fitting import core
+
+    *_, found_implausible, reasons = core._fit_problems(_fitted_params(**changes))
+
+    assert found_implausible == implausible
+    assert len(reasons) >= len(implausible)
 
 
 @pytest.mark.parametrize("airmass_offset", [0.0, -_ISSUE_781_AIRMASS.mean()])

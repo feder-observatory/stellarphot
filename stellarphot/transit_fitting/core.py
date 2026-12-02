@@ -103,6 +103,12 @@ _LIMIT_TOLERANCE = 0.1
 # rarely below 1e-8 (flux per count of sky).
 _ZERO_LIMIT_TOLERANCE = 1e-12
 
+# A fitted baseline further than this from one, or a fitted ``a`` below
+# _MIN_PLAUSIBLE_A, marks a fit that has explained a drift in the data as
+# part of a long, deep transit and not as a trend.
+_BASELINE_TOLERANCE = 0.02
+_MIN_PLAUSIBLE_A = 2.0
+
 
 def _fit_problems(params):
     """
@@ -123,6 +129,10 @@ def _fit_problems(params):
         ``["rp"]`` if ``rp`` was fit and its uncertainty is larger than its
         value or is missing, otherwise empty.
 
+    implausible : list of str
+        ``"baseline"`` if it was fit and ended more than 2% from one, and
+        ``"a"`` if it was fit and ended below 2.
+
     reasons : list of str
         One phrase per problem found, saying what it is in plain words.
 
@@ -133,6 +143,7 @@ def _fit_problems(params):
     """
     at_limit = []
     large_uncertainty = []
+    implausible = []
     reasons = []
 
     for name, param in params.items():
@@ -169,7 +180,23 @@ def _fit_problems(params):
                 f"value ({rp.value:.4g})"
             )
 
-    return at_limit, large_uncertainty, reasons
+    baseline = params["baseline"]
+    if baseline.vary and abs(baseline.value - 1) > _BASELINE_TOLERANCE:
+        implausible.append("baseline")
+        reasons.append(
+            f"the baseline ({baseline.value:.4g}) is more than "
+            f"{_BASELINE_TOLERANCE:.0%} from one, the level the light curve "
+            "was normalized to outside transit"
+        )
+    a = params["a"]
+    if a.vary and a.value < _MIN_PLAUSIBLE_A:
+        implausible.append("a")
+        reasons.append(
+            f"a ({a.value:.4g}) is below {_MIN_PLAUSIBLE_A:g}, an orbit "
+            "almost touching the star"
+        )
+
+    return at_limit, large_uncertainty, implausible, reasons
 
 
 def _describe_trends(trends):
@@ -787,12 +814,13 @@ class TransitModelFit:
         `astropy.table.Table`
             One row per combination, sorted by ascending BIC (lowest
             first), with a bool column per available trend (``airmass``,
-            ``width``, ``spp``), a ``BIC`` column and two string columns
+            ``width``, ``spp``), a ``BIC`` column and three string columns
             that flag a fit. ``at_limit`` names the parameters that ended at
             one of their limits, separated by commas. ``large_uncertainty``
             is ``"rp"`` if the uncertainty of ``rp`` is larger than its
-            value, or missing. Both columns are empty for a fit with neither
-            problem.
+            value, or missing. ``implausible`` names ``baseline`` if it
+            ended more than 2% from one and ``a`` if it ended below 2. All
+            three columns are empty for a fit with none of these problems.
 
         Warns
         -----
@@ -806,7 +834,7 @@ class TransitModelFit:
         A low BIC says only that a combination follows the data closely. It
         can do that with a transit that is not believable -- typically by
         running the planet's radius up to the largest value allowed -- so
-        each fit is also checked in two ways (issue #781).
+        each fit is also checked in three ways (issue #781).
 
         At a limit: a parameter that was fit is flagged when it ends within
         a tenth of the limit's own size from that limit, or within a tenth
@@ -840,11 +868,23 @@ class TransitModelFit:
         often less certain than its own value in a fit of a shallow transit
         that has the depth right.
 
+        Implausible values: with the baseline free, a fit can explain a
+        slow drift in the data without any trend, by raising the baseline
+        and stretching the transit until it covers most of the night. That
+        fit has one parameter fewer than the right one, so on a shallow
+        transit, or one with only ingress or egress observed, it can have
+        the lowest BIC. It shows up as a ``baseline`` well away from one
+        and a small ``a`` (a long transit needs an orbit close to the
+        star). A fitted ``baseline`` more than 2% from one is flagged, and
+        so is a fitted ``a`` below 2. In simulated nights these caught
+        most such fits and none of the good ones. The baseline check
+        assumes the light curve was normalized to one outside transit.
+
         When the lowest-BIC fit is flagged, ``apply_best`` applies nothing:
         ``params``, ``fit_result``, ``fit_redchi`` and
         ``fit_excess_scatter`` are left exactly as they were. It does not
         fall back on the next combination in the table, because a
-        combination that fits the data worse and passes both checks is not
+        combination that fits the data worse and passes the checks is not
         thereby right; in trials it often left out a trend that was really
         there and gave a transit of the wrong depth. The table lists every
         combination with its flags. To use one of them, turn its trends on
@@ -873,12 +913,15 @@ class TransitModelFit:
                     params[f"{name}_trend"].set(value=0.0, vary=False)
 
             result = self._run_fit(params)
-            at_limit, large_uncertainty, reasons = _fit_problems(result.params)
+            at_limit, large_uncertainty, implausible, reasons = _fit_problems(
+                result.params
+            )
 
             row = dict(zip(available, combo, strict=True))
             row["BIC"] = result.bic
             row["at_limit"] = ", ".join(at_limit)
             row["large_uncertainty"] = ", ".join(large_uncertainty)
+            row["implausible"] = ", ".join(implausible)
             candidates.append((row, reasons))
 
         candidates.sort(key=lambda candidate: candidate[0]["BIC"])
