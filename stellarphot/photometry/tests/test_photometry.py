@@ -17,6 +17,7 @@ from stellarphot.core import SourceListData
 from stellarphot.photometry import (
     AperturePhotometry,
     calculate_noise,
+    compute_fwhm,
     find_too_close,
     source_detection,
 )
@@ -767,6 +768,47 @@ class TestAperturePhotometry:
         for column in ["fwhm_x", "fwhm_y", "width", "aperture_net_cnts"]:
             assert np.isfinite(phot[column].value).all(), column
         np.testing.assert_allclose(phot["width"].value, fwhm, rtol=0.15)
+
+    @pytest.mark.parametrize("fwhm_method", list(FwhmMethods))
+    def test_width_far_above_image_median_is_bad_for_every_method(
+        self, tmp_path, monkeypatch, photometry_settings_for_test, fwhm_method
+    ):
+        # A width more than 3 times the median width in the image is not a
+        # measurement whichever method produced it, so the limit (#782) must
+        # not depend on fwhm_method. Whether a method returns such a width
+        # depends on the image, so one is put in by hand here.
+        fwhm = 6.0
+        positions = [(100.0, 100.0), (100.0, 300.0), (250.0, 200.0), (400.0, 100.0)]
+        ccd = _image_of_gaussian_stars([(x, y, 2000) for x, y in positions], fwhm)
+        source_list = _source_list_at(ccd, positions)
+
+        def one_width_too_large(*args, **kwargs):
+            fwhm_x, fwhm_y = compute_fwhm(*args, **kwargs)
+            fwhm_x[0] = fwhm_y[0] = 50 * fwhm
+            return fwhm_x, fwhm_y
+
+        monkeypatch.setattr(
+            "stellarphot.photometry.photometry.compute_fwhm", one_width_too_large
+        )
+
+        photometry_settings_for_test.photometry_apertures = PhotometryApertures(
+            radius=fwhm, gap=4, annulus_width=fwhm, fwhm_estimate=fwhm
+        )
+        photometry_settings_for_test.photometry_optional_settings.fwhm_method = (
+            fwhm_method
+        )
+        image_file = _write_photometry_inputs(
+            tmp_path, photometry_settings_for_test, ccd, source_list
+        )
+
+        phot, _ = AperturePhotometry(settings=photometry_settings_for_test)(image_file)
+
+        assert len(phot) == len(positions)
+        too_wide = np.isnan(phot["width"].value)
+        assert too_wide.sum() == 1
+        for column in ["fwhm_x", "fwhm_y", "width", "aperture_net_cnts"]:
+            assert np.isnan(phot[column][too_wide].value).all(), column
+            assert np.isfinite(phot[column][~too_wide].value).all(), column
 
     def test_sky_stats_annulus_only_without_outlier_rejection(
         self, tmp_path, photometry_settings_for_test

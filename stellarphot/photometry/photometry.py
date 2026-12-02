@@ -245,8 +245,8 @@ def single_image_photometry(
         for sources whose aperture contains one or more saturated (or
         otherwise non-finite) pixels; those sources have their
         'aperture_net_cnts' set to np.nan. Sources whose measured width is
-        under 1 pixel, or, with ``fwhm_method="profile"``, more than 3 times
-        the median width of the sources in the image, have
+        under 1 pixel, or more than 3 times the median width of the sources
+        in the image, have
         'fwhm_x', 'fwhm_y', 'width' and 'aperture_net_cnts' set to np.nan.
         Sources with negative net counts also have 'aperture_net_cnts' set
         to np.nan.
@@ -721,7 +721,7 @@ def single_image_photometry(
 
     # Deal with bad FWHM values: set them to NaN now, and the net counts of
     # those sources to NaN below.
-    bad_fwhm = bad_fwhm_mask(fwhm_x, fwhm_y, photometry_options.fwhm_method)
+    bad_fwhm = bad_fwhm_mask(fwhm_x, fwhm_y)
     fwhm_x[bad_fwhm] = np.nan
     fwhm_y[bad_fwhm] = np.nan
     photom["fwhm_x"] = fwhm_x * u.pixel
@@ -729,9 +729,8 @@ def single_image_photometry(
     photom["width"] = ((fwhm_x + fwhm_y) / 2) * u.pixel
     if np.sum(bad_fwhm) > 0:
         logger.info(
-            f"{logline} Bad FWHM values (under 1 pixel, or, for the profile "
-            "method, more than 3 times the median width in this image) for "
-            f"{np.sum(bad_fwhm)} sources."
+            f"{logline} Bad FWHM values (under 1 pixel, or more than 3 times "
+            f"the median width in this image) for {np.sum(bad_fwhm)} sources."
         )
 
     # Flag sources with bad counts before computing noise.
