@@ -1055,6 +1055,7 @@ def _fitted_params(**changes):
         rp=dict(value=0.1359, stderr=0.0052),
         a=dict(value=11.87, stderr=2.07),
         inclination=dict(value=90.0, stderr=6.0e6),
+        baseline=dict(value=1.0002, stderr=0.0008),
         airmass_trend=dict(value=0.305, stderr=0.012, vary=True),
     )
     params = core._default_params()
@@ -1099,15 +1100,17 @@ def _fitted_params(**changes):
         pytest.param(
             {"rp": dict(stderr=None), "a": dict(stderr=None)},
             [],
-            ["rp", "a"],
+            ["rp"],
             id="no uncertainties",
         ),
         pytest.param(
             {"rp": dict(stderr=np.nan)}, [], ["rp"], id="uncertainty not a number"
         ),
         pytest.param({"a": dict(value=1.05, stderr=0.1)}, ["a"], [], id="a at bottom"),
+        # The orbit's size is tied to its tilt, and in a shallow transit is
+        # often this uncertain in a fit that has the depth right.
         pytest.param(
-            {"a": dict(value=12.0, stderr=15.0)}, [], ["a"], id="a not measured"
+            {"a": dict(value=12.0, stderr=15.0)}, [], [], id="a uncertain, rp measured"
         ),
         pytest.param(
             {"inclination": dict(value=52.0, stderr=1.0)},
@@ -1143,6 +1146,48 @@ def _fitted_params(**changes):
             ["airmass_trend"],
             [],
             id="trend at a limit the user set",
+        ),
+        # A limit of zero has no size to take a tenth of. The fitter leaves a
+        # parameter it has pushed against one within 1e-17 of it or closer.
+        pytest.param(
+            {"airmass_trend": dict(min=0.0, value=1.3e-17)},
+            ["airmass_trend"],
+            [],
+            id="trend pushed up against zero",
+        ),
+        pytest.param(
+            {"airmass_trend": dict(max=0.0, value=-6.6e-54)},
+            ["airmass_trend"],
+            [],
+            id="trend pushed down against zero",
+        ),
+        pytest.param(
+            {"airmass_trend": dict(min=0.0, max=1.0, value=9.2e-40)},
+            ["airmass_trend"],
+            [],
+            id="trend pushed against zero, other limit set",
+        ),
+        pytest.param(
+            {"airmass_trend": dict(min=0.0, value=0.003)},
+            [],
+            [],
+            id="small trend clear of zero",
+        ),
+        pytest.param(
+            {"airmass_trend": dict(min=0.0, max=1.0, value=0.003)},
+            [],
+            [],
+            id="small trend clear of zero, other limit set",
+        ),
+        # The baseline has no limits unless the user gives it some.
+        pytest.param(
+            {"baseline": dict(value=0.93, stderr=0.001)}, [], [], id="baseline off one"
+        ),
+        pytest.param(
+            {"baseline": dict(min=0.95, max=1.05, value=0.951)},
+            ["baseline"],
+            [],
+            id="baseline at a limit the user set",
         ),
         # Where a parameter was put by hand says nothing about the fit.
         pytest.param(
@@ -1181,6 +1226,22 @@ def test_compare_detrend_options_does_not_flag_good_fits(airmass_offset):
     assert table["large_uncertainty"][0] == ""
     assert tmod.params["airmass_trend"].vary is True
     assert tmod.fit_result.bic == pytest.approx(table["BIC"][0])
+
+
+def test_compare_detrend_options_flags_a_fit_at_a_limit_of_zero():
+    # The drift in issue #781's light curve rises with airmass. Not allowed
+    # a coefficient above zero, the fit pushes it up against zero and stops
+    # within 1e-20 or so of it. The transit time is held fixed, as it is
+    # with the notebooks' default options; free, the fit escapes to a
+    # falling trend and a transit at another time.
+    tmod = _make_issue_781_model()
+    tmod.params["t0"].vary = False
+    tmod.params["airmass_trend"].max = 0.0
+
+    table = tmod.compare_detrend_options()
+
+    with_airmass = table[table["airmass"]]
+    assert list(with_airmass["at_limit"]) == ["airmass_trend"]
 
 
 def test_compare_detrend_options_skips_a_flagged_fit():

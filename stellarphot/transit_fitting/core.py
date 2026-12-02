@@ -97,9 +97,11 @@ def _default_params():
 # range, if that is smaller).
 _LIMIT_TOLERANCE = 0.1
 
-# The parameters for which an uncertainty larger than the value means the fit
-# did not measure them.
-_SIZE_PARAMETERS = ("rp", "a")
+# The same for a limit of exactly zero, which has no size to take a fraction
+# of. Measured: the fitter leaves a parameter it has pushed against a limit
+# of zero within 1e-17 of it or closer, while a real trend coefficient is
+# rarely below 1e-8 (flux per count of sky).
+_ZERO_LIMIT_TOLERANCE = 1e-12
 
 
 def _fit_problems(params):
@@ -118,8 +120,8 @@ def _fit_problems(params):
         Names of the fitted parameters that ended at one of their limits.
 
     large_uncertainty : list of str
-        Names of the fitted parameters, among ``rp`` and ``a``, whose
-        uncertainty is larger than their value or is missing.
+        ``["rp"]`` if ``rp`` was fit and its uncertainty is larger than its
+        value or is missing, otherwise empty.
 
     reasons : list of str
         One phrase per problem found, saying what it is in plain words.
@@ -143,7 +145,10 @@ def _fit_problems(params):
             if name == "inclination" and limit == 90:
                 # A planet that crosses the middle of the star.
                 continue
-            tolerance = _LIMIT_TOLERANCE * min(param.max - param.min, abs(limit))
+            if limit == 0:
+                tolerance = _ZERO_LIMIT_TOLERANCE
+            else:
+                tolerance = _LIMIT_TOLERANCE * min(param.max - param.min, abs(limit))
             if abs(param.value - limit) <= tolerance:
                 at_limit.append(name)
                 reasons.append(
@@ -152,19 +157,16 @@ def _fit_problems(params):
                 )
                 break
 
-    for name in _SIZE_PARAMETERS:
-        param = params[name]
-        if not param.vary:
-            continue
-
-        if param.stderr is None or not np.isfinite(param.stderr):
-            large_uncertainty.append(name)
-            reasons.append(f"the fit could not give an uncertainty for {name}")
-        elif param.stderr > abs(param.value):
-            large_uncertainty.append(name)
+    rp = params["rp"]
+    if rp.vary:
+        if rp.stderr is None or not np.isfinite(rp.stderr):
+            large_uncertainty.append("rp")
+            reasons.append("the fit could not give an uncertainty for rp")
+        elif rp.stderr > abs(rp.value):
+            large_uncertainty.append("rp")
             reasons.append(
-                f"the uncertainty of {name} ({param.stderr:.4g}) is larger "
-                f"than its value ({param.value:.4g})"
+                f"the uncertainty of rp ({rp.stderr:.4g}) is larger than its "
+                f"value ({rp.value:.4g})"
             )
 
     return at_limit, large_uncertainty, reasons
@@ -782,10 +784,10 @@ class TransitModelFit:
             first), with a bool column per available trend (``airmass``,
             ``width``, ``spp``), a ``BIC`` column and two string columns
             that flag a fit. ``at_limit`` names the parameters that ended at
-            one of their limits and ``large_uncertainty`` names those whose
-            uncertainty is larger than their value, or missing. Names are
-            separated by commas; both columns are empty for a fit with
-            neither problem.
+            one of their limits, separated by commas. ``large_uncertainty``
+            is ``"rp"`` if the uncertainty of ``rp`` is larger than its
+            value, or missing. Both columns are empty for a fit with neither
+            problem.
 
         Warns
         -----
@@ -805,31 +807,35 @@ class TransitModelFit:
         At a limit: a parameter that was fit is flagged when it ends within
         a tenth of the limit's own size from that limit, or within a tenth
         of the allowed range if that is smaller. With the default limits
-        that is ``rp`` above 0.45 or below 0.011, ``a`` below 1.1 and
-        ``inclination`` below 54 degrees. Near counts, not only exactly on,
-        because the fitter closes in on a limit without always reaching it.
-        The tolerance scales with the limit so that a real, shallow transit
-        (``rp`` of 0.05, say) is not taken to be at the lower limit of
-        0.01, and falls back on the range for a parameter like ``t0``,
-        whose size depends on where the calendar starts. (A limit of zero
-        has no size, so it counts only when the value is exactly on it.) An
-        ``inclination``
-        at an upper limit of 90 degrees is never flagged: that is a planet
+        that is ``rp`` of 0.451 or more, or 0.011 or less; ``a`` of 1.1 or
+        less; and ``inclination`` of 54 degrees or less. Near counts, not
+        only exactly on, because the fitter closes in on a limit without
+        always reaching it. The tolerance scales with the limit so that a
+        real, shallow transit (``rp`` of 0.05, say) is not taken to be at
+        the lower limit of 0.01, and falls back on the range for a
+        parameter like ``t0``, whose size depends on where the calendar
+        starts. A limit of exactly zero has no size, so there the parameter
+        must end within 1e-12 of it; the fitter stops much closer than that
+        when it has pushed a parameter against zero. An ``inclination`` at
+        an upper limit of 90 degrees is never flagged: that is a planet
         crossing the middle of the star, and angles beyond 90 only repeat
         the ones below it. Parameters that are held fixed, or that have no
-        limits, are not checked.
+        limits (``baseline``, unless it is given some), are not checked.
 
-        Uncertainty larger than the value: checked for ``rp`` and ``a``
-        only, when they are fit. Both are sizes, for which zero means no
-        planet or no orbit, so an uncertainty larger than the value means
-        the data did not measure them. A missing uncertainty is flagged in
-        the same way; lmfit gives none when, for example, the fit ends on
-        an orbit that misses the star. The comparison is not made for the
-        other parameters because it says nothing there: ``t0`` is a date,
-        zero is a proper value for a trend coefficient, and a good fit with
-        ``inclination`` at 90 degrees usually comes with an uncertainty of
-        thousands of degrees or more, because tipping the orbit slightly
-        away from edge-on barely changes the light curve.
+        Uncertainty larger than the value: checked for ``rp`` only, when it
+        is fit. Zero there means no planet, so an uncertainty larger than
+        the value means the data did not measure one. A missing uncertainty
+        is flagged in the same way; lmfit gives none when, for example, the
+        fit ends on an orbit that misses the star. The comparison is not
+        made for the other parameters. For ``t0``, ``baseline`` and the
+        trend coefficients it says nothing: one is a date, one is near one
+        by construction, and zero is a proper value for a trend. A good fit
+        with ``inclination`` at 90 degrees usually comes with an
+        uncertainty of thousands of degrees or more, because tipping the
+        orbit slightly away from edge-on barely changes the light curve.
+        And ``a``, which is tied to the inclination, is often less certain
+        than its own value in a fit of a shallow transit that has the depth
+        right.
 
         A fit that passes both checks is not thereby right. With
         ``apply_best``, the combination applied in place of a flagged one
