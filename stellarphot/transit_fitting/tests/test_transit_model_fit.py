@@ -1244,12 +1244,18 @@ def test_compare_detrend_options_flags_a_fit_at_a_limit_of_zero():
     assert list(with_airmass["at_limit"]) == ["airmass_trend"]
 
 
-def test_compare_detrend_options_skips_a_flagged_fit():
+def _make_model_whose_lowest_bic_fit_is_flagged():
     # The drift in issue #781's light curve has a slope of 0.3 against
     # airmass. With the coefficient capped at 0.25 the airmass fit still has
-    # the lower BIC, but it ends on the cap.
+    # the lower BIC, but it ends on the cap. The fit without the trend has no
+    # such problem (and a transit twice too deep).
     tmod = _make_issue_781_model()
     tmod.params["airmass_trend"].max = 0.25
+    return tmod
+
+
+def test_compare_detrend_options_refuses_a_flagged_fit():
+    tmod = _make_model_whose_lowest_bic_fit_is_flagged()
 
     # Without apply_best the table reports the problem and nothing warns.
     table = tmod.compare_detrend_options()
@@ -1258,37 +1264,65 @@ def test_compare_detrend_options_skips_a_flagged_fit():
     assert list(table["at_limit"]) == ["airmass_trend", ""]
     assert list(table["large_uncertainty"]) == ["", ""]
 
-    # With it, the flagged fit is passed over, out loud, for the next one.
+    # With it, nothing is applied -- not the flagged fit, and not the
+    # unflagged one below it in the table -- and a warning says why.
+    before = _params_snapshot(tmod)
     with pytest.warns(AstropyUserWarning) as warned:
-        tmod.compare_detrend_options(apply_best=True)
+        table_again = tmod.compare_detrend_options(apply_best=True)
 
     assert len(warned) == 1
     message = str(warned[0].message)
-    assert "airmass: airmass_trend ended at its upper limit" in message
-    assert "Applied instead: no trends" in message
+    assert "Nothing was applied" in message
+    assert "lowest BIC (airmass)" in message
+    assert "airmass_trend ended at its upper limit" in message
+    assert "table" in message
 
-    assert tmod.params["airmass_trend"].vary is False
-    assert tmod.params["airmass_trend"].value == 0
-    assert tmod.fit_result.bic == pytest.approx(table["BIC"][1])
+    assert _params_snapshot(tmod) == before
+    assert tmod.fit_result is None
+    assert tmod.fit_redchi is None
+    assert tmod.fit_excess_scatter is None
+
+    # The whole table still comes back, for choosing by hand.
+    np.testing.assert_allclose(table_again["BIC"], table["BIC"])
+    assert list(table_again["at_limit"]) == list(table["at_limit"])
 
 
-def test_compare_detrend_options_applies_nothing_if_every_fit_is_flagged():
+def test_compare_detrend_options_refusal_keeps_an_earlier_fit():
     # The planet's radius ratio is 0.134; not allowed above 0.12, it ends on
-    # that limit with or without the airmass trend.
+    # that limit with or without the airmass trend, in the earlier fit and
+    # in the fits that start from it.
     tmod = _make_issue_781_model()
+    tmod.params["rp"].max = 0.12
+    earlier = tmod.fit()
+    redchi, excess = tmod.fit_redchi, tmod.fit_excess_scatter
+    before = _params_snapshot(tmod)
+
+    with pytest.warns(AstropyUserWarning, match="Nothing was applied"):
+        tmod.compare_detrend_options(apply_best=True)
+
+    assert _params_snapshot(tmod) == before
+    assert tmod.fit_result is earlier
+    assert tmod.fit_redchi == redchi
+    assert tmod.fit_excess_scatter == excess
+
+
+def test_compare_detrend_options_refuses_without_covariates():
+    # With no covariates there is one combination, no trends, and the same
+    # rule applies to it.
+    tmod = _make_issue_781_model()
+    tmod.airmass = None
     tmod.params["rp"].max = 0.12
     before = _params_snapshot(tmod)
 
     with pytest.warns(AstropyUserWarning) as warned:
         table = tmod.compare_detrend_options(apply_best=True)
 
-    assert list(table["at_limit"]) == ["rp", "rp"]
+    assert len(table) == 1
+    assert list(table["at_limit"]) == ["rp"]
     assert len(warned) == 1
     message = str(warned[0].message)
-    assert "none was applied" in message
-    assert "airmass: rp ended at its upper limit" in message
-    assert "no trends: rp ended at its upper limit" in message
-
+    assert "lowest BIC (no trends)" in message
+    assert "rp ended at its upper limit" in message
     assert _params_snapshot(tmod) == before
     assert tmod.fit_result is None
 

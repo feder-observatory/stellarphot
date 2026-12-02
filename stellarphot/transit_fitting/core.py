@@ -236,7 +236,7 @@ class TransitModelFit:
         fits each candidate combination directly; called with
         ``apply_best=True`` it does, because it finishes by calling ``fit``
         on the combination it applies (it applies none, and calls nothing,
-        when every combination's fit is flagged as untrustworthy).
+        when the lowest-BIC fit is flagged as untrustworthy).
 
     times, airmass, width, spp, data, weights : array-like or None
         Independent variables and data for the fit; see the property
@@ -760,22 +760,22 @@ class TransitModelFit:
 
     def compare_detrend_options(self, apply_best=False):
         """
-        Compare, via the Bayesian Information Criterion, fits with every
-        on/off combination of the trend parameters whose covariate is set,
-        and flag the fits that cannot be trusted.
+        Compare fits with every combination of trends by their BIC.
 
-        Each candidate fit runs on a copy of ``params`` — with the trends in
-        the combination varying, and the others fixed at zero — so this
-        method does not change the state of the model.
+        A fit is run for every on/off combination of the trend parameters
+        whose covariate is set, ranked by the Bayesian Information
+        Criterion, and flagged if it cannot be trusted. Each candidate fit
+        runs on a copy of ``params`` — with the trends in the combination
+        varying, and the others fixed at zero — so this method does not
+        change the state of the model unless ``apply_best`` is set.
 
         Parameters
         ----------
         apply_best : bool, optional
-            If True, apply to ``params`` the lowest-BIC combination whose
-            fit is not flagged (each trend in that combination is varied,
-            the others are zeroed and fixed) and run ``fit``. If every
-            combination is flagged, nothing is applied and ``params`` are
-            left as they were.
+            If True, apply the lowest-BIC combination to ``params`` (each
+            trend in it is varied, the others are zeroed and fixed) and run
+            ``fit`` -- unless that combination's fit is flagged, in which
+            case nothing is applied.
 
         Returns
         -------
@@ -792,10 +792,9 @@ class TransitModelFit:
         Warns
         -----
         `~astropy.utils.exceptions.AstropyUserWarning`
-            If ``apply_best`` is True and a combination was passed over
-            because its fit is flagged. The message names each combination
-            passed over, says what is wrong with its fit, and says which
-            combination was applied instead, if any.
+            If ``apply_best`` is True and the lowest-BIC combination's fit
+            is flagged. The message names the combination and says what is
+            wrong with its fit.
 
         Notes
         -----
@@ -837,11 +836,16 @@ class TransitModelFit:
         than its own value in a fit of a shallow transit that has the depth
         right.
 
-        A fit that passes both checks is not thereby right. With
-        ``apply_best``, the combination applied in place of a flagged one
-        has a higher BIC, and may simply be a poor fit of another kind;
-        the warning is the prompt to look at the table and the light curve
-        before using the result.
+        When the lowest-BIC fit is flagged, ``apply_best`` applies nothing:
+        ``params``, ``fit_result``, ``fit_redchi`` and
+        ``fit_excess_scatter`` are left exactly as they were. It does not
+        fall back on the next combination in the table, because a
+        combination that fits the data worse and passes both checks is not
+        thereby right; in trials it often left out a trend that was really
+        there and gave a transit of the wrong depth. The table lists every
+        combination with its flags. To use one of them, turn its trends on
+        by hand (``params["airmass_trend"].vary = True``, and so on) and
+        call ``fit``.
         """
         if self.times is None:
             raise ValueError("The times must be set before trying to fit.")
@@ -877,38 +881,23 @@ class TransitModelFit:
         comparison = Table(rows=[row for row, _ in candidates])
 
         if apply_best:
-            chosen = None
-            passed_over = []
-            for row, reasons in candidates:
-                trends = _describe_trends([name for name in available if row[name]])
-                if not reasons:
-                    chosen = row
-                    break
-                passed_over.append(f"{trends}: {'; '.join(reasons)}")
-
-            if passed_over:
-                if chosen is None:
-                    outcome = (
-                        "Every combination of trends gave a fit that cannot be "
-                        "trusted, so none was applied and the parameters are as "
-                        "they were."
-                    )
-                else:
-                    outcome = (
-                        "The fit with the lowest BIC cannot be trusted and was "
-                        f"not applied. Applied instead: {trends}, the "
-                        "lowest-BIC combination whose fit has no such problem."
-                    )
+            best, reasons = candidates[0]
+            if reasons:
+                trends = _describe_trends([name for name in available if best[name]])
                 warnings.warn(
-                    f"{outcome} Passed over, lowest BIC first -- "
-                    f"{' | '.join(passed_over)}.",
+                    "Nothing was applied. The combination of trends with the "
+                    f"lowest BIC ({trends}) gave a fit that cannot be trusted: "
+                    f"{'; '.join(reasons)}. The parameters and any earlier fit "
+                    "are as they were. The table that is returned lists every "
+                    "combination and flags the fits that have a problem; to "
+                    "use one of them, turn its trends on by hand and call "
+                    "fit().",
                     AstropyUserWarning,
                     stacklevel=2,
                 )
-
-            if chosen is not None:
+            else:
                 for name in available:
-                    if chosen[name]:
+                    if best[name]:
                         self.params[f"{name}_trend"].vary = True
                     else:
                         self.params[f"{name}_trend"].set(value=0.0, vary=False)
