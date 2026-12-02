@@ -332,6 +332,11 @@ Bug Fixes
   ``profile`` width mode, a saturated star leaves no unmasked pixels within
   its radial profile. That star's ``fwhm_x`` and ``fwhm_y`` are NaN and the
   other stars and images are measured as usual. [#776]
++ ``calc_aij_relative_flux()`` now computes ``relative_flux_error`` from the
+  noise in ADU. It used the noise in electrons, so the error was too large,
+  and ``relative_flux_snr`` too small, by the camera gain. Relative-flux
+  files made before this fix carry the old values; rerun the relative flux
+  step to correct them. [#783]
 
 2.1.2 (2026-07-19)
 -------------------
