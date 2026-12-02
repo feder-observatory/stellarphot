@@ -325,6 +325,12 @@ Bug Fixes
   within which a star is calibrated from its nearest catalog entry. The
   default is 2.0 arcsec, up from a fixed 1.5; the fit itself still uses only
   stars within 1.0 arcsec. [#707]
++ ``TransitModelFit`` now fits a ``baseline`` level and measures each trend
+  covariate from its mean, so turning on a trend no longer shifts the level
+  and inflates the transit depth. ``compare_detrend_options()`` has new
+  ``at_limit``, ``large_uncertainty`` and ``implausible`` columns, and
+  ``apply_best=True`` warns and applies nothing when the lowest-BIC fit is
+  flagged. [#785]
 + In the comparison viewer a target that is also a VSX variable or a
   comparison-catalog star now gets one source-list row instead of two; the
   variable is saved to ``variables.csv`` with the target's ``star_id``. [#750]
