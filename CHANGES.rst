@@ -349,6 +349,10 @@ Bug Fixes
   and ``relative_flux_snr`` too small, by the camera gain. Relative-flux
   files made before this fix carry the old values; rerun the relative flux
   step to correct them. [#783]
++ The TESS fitting notebooks (initial fit, second fit and EXOTIC) no longer
+  stop with ``TypeError: ufunc 'isnan' not supported`` at the cell that
+  checks for a missing BJD. The ``bjd`` column is a ``Time``, which
+  ``np.isnan`` cannot take; the cell now checks its mask instead. [#789]
 
 2.1.2 (2026-07-19)
 -------------------
