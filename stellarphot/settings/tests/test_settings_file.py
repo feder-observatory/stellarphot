@@ -1,6 +1,9 @@
 import json
 import os
+import stat
+import sys
 import warnings
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,6 +37,21 @@ TEST_PHOTOMETRY_SETTINGS = deepcopy(TEST_PHOTOMETRY_SETTINGS)
 def bak_path(path, suffix=".bak"):
     """Return the backup name save() uses when setting aside ``path``."""
     return path.with_name(path.name + suffix)
+
+
+@contextmanager
+def process_umask(umask):
+    """Set the umask of this process for the duration of a ``with`` block."""
+    previous = os.umask(umask)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
+def file_mode(path):
+    """Return the permission bits of ``path``, e.g. ``0o644``."""
+    return stat.S_IMODE(path.stat().st_mode)
 
 
 CAMERA = """
@@ -399,6 +417,40 @@ class TestSavedSettings:
         # Load the camera.
         loaded_camera = saved_settings.get_items("camera").as_dict[camera_name]
         assert loaded_camera == camera
+
+
+# Windows has no group or other permission bits, so there is nothing to check.
+@pytest.mark.skipif(sys.platform == "win32", reason="No POSIX permissions")
+class TestSettingsFilePermissions:
+    # Settings files are written to a temporary file that then replaces the
+    # target. The temporary file is created readable by its owner alone, so
+    # without a deliberate step the settings file ends up that way too, and
+    # nobody else in the owner's group can read it; see issue #787.
+
+    @pytest.mark.parametrize(
+        "umask, expected_mode",
+        [(0o022, 0o644), (0o002, 0o664), (0o027, 0o640), (0o077, 0o600)],
+    )
+    def test_written_file_permissions_follow_umask(
+        self, tmp_path, umask, expected_mode
+    ):
+        target = tmp_path / "settings.json"
+        with process_umask(umask):
+            settings_files._atomic_write_json(target, "{}")
+
+        assert file_mode(target) == expected_mode
+
+    def test_rewrite_fixes_owner_only_file(self, tmp_path):
+        # A file left readable by its owner alone by an earlier version
+        # gets ordinary permissions the next time it is saved.
+        target = tmp_path / "settings.json"
+        target.write_text("{}")
+        target.chmod(0o600)
+
+        with process_umask(0o022):
+            settings_files._atomic_write_json(target, "{}")
+
+        assert file_mode(target) == 0o644
 
 
 class TestCopyAside:
@@ -768,6 +820,16 @@ class TestPhotometryWorkingDirSettings:
             settings_file.save(full_settings)
 
         assert settings_file.partial_settings_file.read_text() == partial_content
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="No POSIX permissions")
+    def test_saved_settings_file_is_group_readable(self):
+        # Issue #787: the photometry settings file was readable by its
+        # owner alone, whatever the umask.
+        settings_file = PhotometryWorkingDirSettings()
+        with process_umask(0o022):
+            settings_file.save(PhotometrySettings(**TEST_PHOTOMETRY_SETTINGS))
+
+        assert file_mode(settings_file.settings_file) == 0o644
 
     def test_failed_write_leaves_existing_settings_intact(self, mocker):
         # A failure partway through writing the new settings must not
