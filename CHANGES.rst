@@ -353,6 +353,11 @@ Bug Fixes
   stop with ``TypeError: ufunc 'isnan' not supported`` at the cell that
   checks for a missing BJD. The ``bjd`` column is a ``Time``, which
   ``np.isnan`` cannot take; the cell now checks its mask instead. [#789]
++ Saved settings files, including the photometry settings file, now get the
+  permissions the umask allows, so they are normally readable by the owner's
+  group. They used to be readable and writable by their owner alone,
+  whatever the umask. A file saved by an earlier version is corrected the
+  next time it is saved. [#790]
 
 2.1.2 (2026-07-19)
 -------------------

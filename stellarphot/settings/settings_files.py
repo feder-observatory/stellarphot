@@ -1,6 +1,6 @@
 import os
 import re
-import tempfile
+import uuid
 from pathlib import Path
 from typing import ClassVar
 
@@ -142,9 +142,9 @@ def _atomic_write_json(file, json_data, set_aside_target=False):
     any existing file at the target untouched.
 
     The content goes to a temporary file in the same directory that
-    atomically replaces the target on success. mkstemp creates the
-    temporary file exclusively with a unique name, so overlapping writes
-    cannot collide on it.
+    atomically replaces the target on success. The temporary file has a
+    unique name and is created exclusively, so overlapping writes cannot
+    collide on it.
 
     Parameters
     ----------
@@ -160,12 +160,21 @@ def _atomic_write_json(file, json_data, set_aside_target=False):
         is a copy made between writing the temporary file and the
         replace, so a failure at either point leaves the target in place
         under its original name.
+
+    Notes
+    -----
+    The file ends up with the permissions any newly created file gets,
+    i.e. whatever the umask allows, even when it replaces a file with
+    narrower permissions. The temporary file is created here rather than
+    with `tempfile.mkstemp` because mkstemp makes its file readable and
+    writable by the owner alone, which the replace would carry over to the
+    target; see issue #787.
     """
-    tmp_fd, tmp_name = tempfile.mkstemp(
-        dir=file.parent, prefix=file.name + ".", suffix=".tmp"
-    )
+    tmp_file = file.with_name(f"{file.name}.{uuid.uuid4().hex}.tmp")
+    # The mode is what a plain open() asks for; the operating system
+    # removes the bits the umask forbids.
+    tmp_fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
     os.close(tmp_fd)
-    tmp_file = Path(tmp_name)
     try:
         tmp_file.write_text(json_data, encoding=ENCODING)
         if set_aside_target:
