@@ -209,6 +209,10 @@ Other Changes and Additions
   measured FWHM instead of 2.0, which puts the sky annulus closer to each
   star. Settings that already store a ``gap`` keep it; new settings, and
   format-1 files whose ``gap`` is reset on load, get 1.25. [#777]
++ stellarphot now requires photutils 3.1 or later (it was ``>=2.3,<3``) and
+  reads the column names photutils 3 uses, such as ``x_centroid`` and
+  ``x_center``. The columns in stellarphot's own tables and saved files keep
+  their names, ``xcenter`` and ``ycenter`` included. [#638, #791]
 
 Bug Fixes
 ^^^^^^^^^
