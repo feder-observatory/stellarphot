@@ -64,7 +64,7 @@ def test_compute_fwhm_with_missing_data(mask_by_nan):
     assert np.allclose(fwhm_x, expected_fwhm, rtol=1e-2)
 
 
-@pytest.mark.filterwarnings("ignore:Input data contains non-finite values")
+@pytest.mark.filterwarnings("ignore:Input data contains nonfinite values")
 def test_compute_fwhm_profile_with_no_data_in_the_profile():
     # Regression test for #736: NaNs covering every pixel within the largest
     # radius of the profile, but not the whole cutout, left the profile with

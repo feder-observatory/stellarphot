@@ -8,6 +8,7 @@ from astropy.stats import sigma_clipped_stats
 from astropy.table import Table
 from astropy.utils.exceptions import AstropyUserWarning
 from numpy.exceptions import ComplexWarning
+from photutils import use_future_column_names
 from photutils.detection import DAOStarFinder
 from photutils.morphology import data_properties
 from photutils.profiles import RadialProfile
@@ -371,10 +372,13 @@ def source_detection(
     # daofind should be run on background subtracted image
     # (fails, or at least returns garbage, if sky_per_pix_avg is too low)
     daofind = DAOStarFinder(fwhm=fwhm, threshold=threshold * stddev)
-    if isinstance(ccd, CCDData):
-        sources = daofind(ccd.data - sky_per_pix_avg)
-    else:
-        sources = daofind(ccd - sky_per_pix_avg)
+    # Ask for a plain table with the photutils 3 column names; without this
+    # photutils returns a table that also answers to the names it deprecated.
+    with use_future_column_names():
+        if isinstance(ccd, CCDData):
+            sources = daofind(ccd.data - sky_per_pix_avg)
+        else:
+            sources = daofind(ccd - sky_per_pix_avg)
 
     # Identify sources near the edge of the image and remove them
     # from the source list.
@@ -383,10 +387,10 @@ def source_detection(
         src_cnt0 = len(sources)
         y_lim, x_lim = ccd.shape
         keep = (
-            (sources["xcentroid"].value >= padding)
-            & (sources["ycentroid"].value >= padding)
-            & (sources["xcentroid"].value < x_lim - padding)
-            & (sources["ycentroid"].value < y_lim - padding)
+            (sources["x_centroid"].value >= padding)
+            & (sources["y_centroid"].value >= padding)
+            & (sources["x_centroid"].value < x_lim - padding)
+            & (sources["y_centroid"].value < y_lim - padding)
         )
         sources = sources[keep]
         padding_smt = f" (after removing {src_cnt0-len(sources)} sources near the edge)"
@@ -399,7 +403,7 @@ def source_detection(
     try:
         # Retrieve the RA and Dec of each source as SKyCoord objects, then convert to
         # arrays of floats to add to table
-        skypos = ccd.wcs.pixel_to_world(sources["xcentroid"], sources["ycentroid"])
+        skypos = ccd.wcs.pixel_to_world(sources["x_centroid"], sources["y_centroid"])
         sources["ra"] = skypos.ra.value
         sources["dec"] = skypos.dec.value
     except AttributeError:
@@ -413,8 +417,8 @@ def source_detection(
             ccd,
             sources,
             fwhm_estimate=fwhm,
-            x_column="xcentroid",
-            y_column="ycentroid",
+            x_column="x_centroid",
+            y_column="y_centroid",
             sky_per_pix_avg=sky_per_pix_avg,
         )
         sources["fwhm_x"] = x
@@ -438,15 +442,15 @@ def source_detection(
         "id": None,
         "ra": u.deg,
         "dec": u.deg,
-        "xcentroid": u.pix,
-        "ycentroid": u.pix,
+        "x_centroid": u.pix,
+        "y_centroid": u.pix,
         "fwhm_x": u.pix,
         "fwhm_y": u.pix,
         "width": u.pix,
     }
     sources = Table(data=sources, units=units_dict)
     # Rename columns to match SourceListData
-    colnamemap = {"id": "star_id", "xcentroid": "xcenter", "ycentroid": "ycenter"}
+    colnamemap = {"id": "star_id", "x_centroid": "xcenter", "y_centroid": "ycenter"}
 
     sl_data = SourceListData(input_data=sources, colname_map=colnamemap)
     return sl_data
