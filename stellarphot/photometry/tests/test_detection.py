@@ -11,7 +11,11 @@ from astropy.utils.data import get_pkg_data_path
 from stellarphot import SourceListData
 from stellarphot.photometry import compute_fwhm, fast_fwhm_from_image, source_detection
 from stellarphot.photometry.source_detection import _subsampled_sky_estimate
-from stellarphot.photometry.tests.fake_image import FakeCCDImage, FakeImage
+from stellarphot.photometry.tests.fake_image import (
+    FakeCCDImage,
+    FakeImage,
+    make_gaussian_sources_image,
+)
 from stellarphot.settings.models import FwhmMethods
 
 # Make sure the tests are deterministic by using a random seed
@@ -64,7 +68,7 @@ def test_compute_fwhm_with_missing_data(mask_by_nan):
     assert np.allclose(fwhm_x, expected_fwhm, rtol=1e-2)
 
 
-@pytest.mark.filterwarnings("ignore:Input data contains non-finite values")
+@pytest.mark.filterwarnings("ignore:Input data contains nonfinite values")
 def test_compute_fwhm_profile_with_no_data_in_the_profile():
     # Regression test for #736: NaNs covering every pixel within the largest
     # radius of the profile, but not the whole cutout, left the profile with
@@ -220,6 +224,28 @@ def test_detect_source_with_padding():
 
     # Did we drop one source because it was too close to the edge?
     assert len(sources) - 1 == len(found_sources)
+
+
+def test_detect_source_finds_both_stars_of_a_close_pair():
+    """
+    Two stars closer together than 2.5 times the FWHM are both detected.
+
+    Starting in version 3 photutils by default drops the fainter star of such
+    a pair; stellarphot keeps both, as it did with photutils 2.
+    """
+    stars = QTable(
+        {"amplitude": [800.0, 500.0], "x_mean": [50.0, 55.0], "y_mean": [40.0, 40.0]}
+    )
+    image = make_gaussian_sources_image((80, 120), stars)
+
+    found_sources = source_detection(
+        image, fwhm=3, stddev=1.0, sky_per_pix_avg=0, find_fwhm=False
+    )
+
+    assert len(found_sources) == 2
+    np.testing.assert_allclose(
+        np.sort(found_sources["xcenter"].value), stars["x_mean"], atol=0.1
+    )
 
 
 def test_detect_source_bad_input():

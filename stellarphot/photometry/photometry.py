@@ -12,6 +12,7 @@ from astropy.time import Time
 from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import FITSFixedWarning
 from ccdproc import ImageFileCollection
+from photutils import use_future_column_names
 from photutils.aperture import (
     ApertureStats,
     CircularAnnulus,
@@ -526,7 +527,7 @@ def single_image_photometry(
                 # warning.
                 warnings.filterwarnings(
                     "ignore",
-                    message=".*Input data contains non-finite values.*",
+                    message=".*Input data contains nonfinite values.*",
                     category=AstropyUserWarning,
                 )
                 xcen, ycen = centroid_sources(
@@ -598,18 +599,23 @@ def single_image_photometry(
         source_is_saturated = np.zeros(len(aper_locs), dtype=bool)
 
     # Perform the aperture photometry
-    photom = aperture_photometry(
-        ccd_image.data,
-        (apers, annuli),
-        mask=ccd_image.mask,
-        method=photometry_options.partial_pixel_method,
-    )
+    # Ask for a plain table with the photutils 3 column names; without this
+    # photutils returns a table that also answers to the names it deprecated,
+    # which include the "xcenter" and "ycenter" that stellarphot uses.
+    with use_future_column_names():
+        photom = aperture_photometry(
+            ccd_image.data,
+            (apers, annuli),
+            mask=ccd_image.mask,
+            method=photometry_options.partial_pixel_method,
+        )
 
-    # photutils 2.1.0 stopped returning pixel units for x/y center
-    # https://photutils.readthedocs.io/en/stable/changelog.html#id6
-    if photom["xcenter"].unit is None:
-        photom["xcenter"] = photom["xcenter"] * u.pixel
-        photom["ycenter"] = photom["ycenter"] * u.pixel
+    # photutils 3 calls the position columns x_center and y_center, and has
+    # returned them without pixel units since 2.1.0. stellarphot keeps the
+    # names and units its saved photometry files have always used.
+    photom.rename_columns(["x_center", "y_center"], ["xcenter", "ycenter"])
+    photom["xcenter"] = photom["xcenter"] * u.pixel
+    photom["ycenter"] = photom["ycenter"] * u.pixel
 
     # Add source ids to the photometry table
     photom["star_id"] = star_ids
