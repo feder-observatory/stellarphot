@@ -238,7 +238,7 @@ Bug Fixes
 + "Save variable info" in the comparison-star viewer no longer fails for a
   field with no known variables; it writes a file with no rows, and
   ``ComparisonViewer.variables`` is an empty table instead of raising a
-  ``TypeError`` or ``ValueError``. [#760]
+  ``TypeError`` or ``ValueError``. [#793]
 + ``multi_image_photometry()`` now raises an informative ``RuntimeError`` when
   no image produced photometry, instead of failing with ``ValueError: no
   values provided to stack.`` [#670]
