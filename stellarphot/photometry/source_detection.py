@@ -7,8 +7,6 @@ from astropy.nddata.utils import Cutout2D
 from astropy.stats import sigma_clipped_stats
 from astropy.table import Table
 from astropy.utils.exceptions import AstropyUserWarning
-from numpy.exceptions import ComplexWarning
-from photutils import use_future_column_names
 from photutils.detection import DAOStarFinder
 from photutils.morphology import data_properties
 from photutils.profiles import RadialProfile
@@ -220,14 +218,7 @@ def compute_fwhm(
                 # print('Still fitting!!')
             case FwhmMethods.MOMENTS:
                 sc = data_properties(cutout.data)
-
-                with warnings.catch_warnings():
-                    # photutils' covariance_eigvals casts complex (zero-imaginary)
-                    # eigenvalues to real; numpy >= 2.5 returns complex eigvals
-                    # even for a real symmetric covariance matrix, which triggers
-                    # a (benign) ComplexWarning here.
-                    warnings.simplefilter("ignore", ComplexWarning)
-                    fwhm_xm = sc.fwhm.value
+                fwhm_xm = sc.fwhm.value
                 fwhm_ym = fwhm_xm
                 fwhm_x.append(fwhm_xm)
                 fwhm_y.append(fwhm_ym)
@@ -375,13 +366,10 @@ def source_detection(
     # the photutils 3 default drops the fainter star of any pair closer than
     # 2.5 times the fwhm.
     daofind = DAOStarFinder(fwhm=fwhm, threshold=threshold * stddev, min_separation=0)
-    # Ask for a plain table with the photutils 3 column names; without this
-    # photutils returns a table that also answers to the names it deprecated.
-    with use_future_column_names():
-        if isinstance(ccd, CCDData):
-            sources = daofind(ccd.data - sky_per_pix_avg)
-        else:
-            sources = daofind(ccd - sky_per_pix_avg)
+    if isinstance(ccd, CCDData):
+        sources = daofind(ccd.data - sky_per_pix_avg)
+    else:
+        sources = daofind(ccd - sky_per_pix_avg)
 
     # Identify sources near the edge of the image and remove them
     # from the source list.

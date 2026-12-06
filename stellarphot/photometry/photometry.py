@@ -589,12 +589,11 @@ def single_image_photometry(
     # the mask, so the sum would silently underestimate the flux of the
     # source. See #591.
     if bad_pixels.any():
-        with use_future_column_names():
-            bad_pixel_photom = aperture_photometry(
-                bad_pixels.astype(float),
-                apers,
-                method=photometry_options.partial_pixel_method,
-            )
+        bad_pixel_photom = aperture_photometry(
+            bad_pixels.astype(float),
+            apers,
+            method=photometry_options.partial_pixel_method,
+        )
         source_is_saturated = np.asarray(bad_pixel_photom["aperture_sum"]) > 0
     else:
         source_is_saturated = np.zeros(len(aper_locs), dtype=bool)

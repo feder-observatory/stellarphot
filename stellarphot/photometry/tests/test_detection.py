@@ -233,22 +233,13 @@ def test_detect_source_finds_both_stars_of_a_close_pair():
     Starting in version 3 photutils by default drops the fainter star of such
     a pair; stellarphot keeps both, as it did with photutils 2.
     """
-    star_stddev = 3.0
-    fwhm = gaussian_sigma_to_fwhm * star_stddev
-    separation = 2 * fwhm
     stars = QTable(
-        {
-            "amplitude": [800.0, 500.0],
-            "x_mean": [50.0, 50.0 + separation],
-            "y_mean": [40.0, 40.0],
-            "x_stddev": [star_stddev, star_stddev],
-            "y_stddev": [star_stddev, star_stddev],
-        }
+        {"amplitude": [800.0, 500.0], "x_mean": [50.0, 55.0], "y_mean": [40.0, 40.0]}
     )
     image = make_gaussian_sources_image((80, 120), stars)
 
     found_sources = source_detection(
-        image, fwhm=fwhm, stddev=1.0, sky_per_pix_avg=0, find_fwhm=False
+        image, fwhm=3, stddev=1.0, sky_per_pix_avg=0, find_fwhm=False
     )
 
     assert len(found_sources) == 2

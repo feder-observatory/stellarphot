@@ -11387,7 +11387,7 @@ packages:
 - pypi: ./
   name: stellarphot
   requires_dist:
-  - astropy>=5
+  - astropy>=7
   - astroquery
   - bottleneck
   - ccdproc
