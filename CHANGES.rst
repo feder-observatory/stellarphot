@@ -209,12 +209,14 @@ Other Changes and Additions
   measured FWHM instead of 2.0, which puts the sky annulus closer to each
   star. Settings that already store a ``gap`` keep it; new settings, and
   format-1 files whose ``gap`` is reset on load, get 1.25. [#777]
-+ stellarphot now requires photutils 3.1 or later (it was ``>=2.3,<3``) and
-  reads the column names photutils 3 uses, such as ``x_centroid`` and
-  ``x_center``. The columns in stellarphot's own tables and saved files keep
-  their names, ``xcenter`` and ``ycenter`` included. In the table that
-  ``source_detection`` returns, ``npix`` is now ``n_pixels`` and ``flux`` and
-  ``mag`` are measured differently by photutils 3. [#638, #791]
++ stellarphot now requires photutils 3.1 or later (it was ``>=2.3,<3``). The
+  columns in stellarphot's own tables and saved files keep their names. In
+  the table that ``source_detection`` returns, the columns passed through
+  from photutils follow its new names, and ``flux`` and ``mag`` are measured
+  differently by photutils 3. [#638, #791]
++ stellarphot now requires astropy 7 or later (it was ``>=5``). photutils 3.1
+  already requires astropy 7, so the versions that get installed do not
+  change; the stated requirement now matches. [#791]
 
 Bug Fixes
 ^^^^^^^^^
