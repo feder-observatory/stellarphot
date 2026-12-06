@@ -371,7 +371,10 @@ def source_detection(
 
     # daofind should be run on background subtracted image
     # (fails, or at least returns garbage, if sky_per_pix_avg is too low)
-    daofind = DAOStarFinder(fwhm=fwhm, threshold=threshold * stddev)
+    # min_separation=0 keeps both stars of a close pair, as photutils 2 did;
+    # the photutils 3 default drops the fainter star of any pair closer than
+    # 2.5 times the fwhm.
+    daofind = DAOStarFinder(fwhm=fwhm, threshold=threshold * stddev, min_separation=0)
     # Ask for a plain table with the photutils 3 column names; without this
     # photutils returns a table that also answers to the names it deprecated.
     with use_future_column_names():
