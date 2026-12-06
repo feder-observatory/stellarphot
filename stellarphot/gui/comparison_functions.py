@@ -683,6 +683,17 @@ class ComparisonViewer:
         comp_table = self.generate_table()
         marked = self._marked_stars()
         vsx_coord = marked["coord"][marked["marker name"] == "VSX"]
+        if len(self.vsx) == 0:
+            # VSX has no stars in the field. set_up returns [] when the query
+            # found nothing, otherwise a table with no rows; matching to an
+            # empty catalog is an error.
+            if isinstance(self.vsx, Table):
+                our_vsx = self.vsx[:0]
+            else:
+                our_vsx = Table({"coords": SkyCoord([], [], unit="deg")})
+            our_vsx["star_id"] = np.zeros(0, dtype=int)
+            return our_vsx
+
         idx, _, _ = vsx_coord.match_to_catalog_sky(self.vsx["coords"])
         our_vsx = self.vsx[idx]
         star_id = np.zeros(len(our_vsx), dtype=int)

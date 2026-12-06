@@ -532,6 +532,50 @@ def test_variables_is_empty_when_every_variable_is_excluded():
     assert "star_id" in variables.colnames
 
 
+def test_variables_is_empty_when_the_vsx_query_found_nothing(
+    viewer_with_fake_catalogs,
+):
+    # set_up returns [] when VSX has no stars near the field (issue #760).
+    comparison_widget = viewer_with_fake_catalogs
+
+    variables = comparison_widget.variables
+
+    assert len(variables) == 0
+    assert "coords" in variables.colnames
+    assert "star_id" in variables.colnames
+
+
+def test_variables_is_empty_when_no_vsx_star_is_in_the_field(
+    image_with_fake_catalogs,
+):
+    # set_up returns an empty table, with the columns of the VSX query, when
+    # VSX has stars near the field but none in it (issue #760).
+    cf.set_up.return_value = Table(
+        {"coords": SkyCoord([], [], unit="deg"), "Name": np.array([], dtype=str)}
+    )
+    comparison_widget = _viewer_in_mode("generate")
+    _choose_image(comparison_widget, image_with_fake_catalogs)
+
+    variables = comparison_widget.variables
+
+    assert len(variables) == 0
+    assert variables.colnames == ["coords", "Name", "star_id"]
+
+
+def test_save_variables_with_no_variables_writes_header_only(
+    viewer_with_fake_catalogs,
+):
+    # "Save variable info" works for a field with no known variables; the
+    # file it writes has the column names and no rows (issue #760).
+    comparison_widget = viewer_with_fake_catalogs
+
+    comparison_widget._save_var_info.click()
+
+    saved = Table.read("variables.csv")
+    assert len(saved) == 0
+    assert "star_id" in saved.colnames
+
+
 @pytest.mark.parametrize("source_file_name", [None, "sources.ecsv"])
 @pytest.mark.parametrize("has_object", [True, False])
 @pytest.mark.remote_data
