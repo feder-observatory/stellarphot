@@ -15,12 +15,14 @@ from astropy.table import MaskedColumn, Table
 from astropy.utils.data import get_pkg_data_filename
 from astropy.utils.exceptions import AstropyWarning
 from astropy.wcs import WCS
+from astropy.wcs.utils import proj_plane_pixel_scales
 from astropy.wcs.wcs import FITSFixedWarning
 from astrowidgets.bqplot import ImageWidget
 
 from stellarphot import SourceListData
 from stellarphot.gui import comparison_functions as cf
 from stellarphot.settings import PhotometryWorkingDirSettings
+from stellarphot.utils import north_up_east_left, sky_direction_on_image
 
 CCD_SHAPE = [2048, 3073]
 
@@ -284,14 +286,29 @@ def test_make_markers_shapes_and_colors():
     assert mark.default_size == apass_style["size"] ** 2
 
 
-def _viewer_with_target():
+def _viewer_with_target(target_x=1500.0, target_y=1000.0, scale_factor=1.0):
     # A comparison viewer with an image loaded and the target at pixel
-    # (1500, 1000). Returns the viewer and the image.
+    # (target_x, target_y). scale_factor multiplies the pixel scale of the
+    # image's WCS. Returns the viewer and the image.
     comparison_widget = cf.ComparisonViewer()
     ccd = make_ey_uma_image()
+    ccd.wcs.wcs.pc = ccd.wcs.wcs.pc * scale_factor
     comparison_widget.iw.load_image(ccd)
-    comparison_widget.target_coord = ccd.wcs.pixel_to_world(1500.0, 1000.0)
+    comparison_widget.ccd = ccd
+    comparison_widget.target_coord = ccd.wcs.pixel_to_world(target_x, target_y)
     return comparison_widget, ccd
+
+
+def _image_pixel_scale(ccd):
+    # The pixel scale of the image, from its WCS, in arcsec per pixel.
+    return proj_plane_pixel_scales(ccd.wcs).mean() * u.deg.to(u.arcsec)
+
+
+def _circle_radii(comparison_widget, name="target circle", around=(1500.0, 1000.0)):
+    # The distances, in pixels, from the pixel position ``around`` of the
+    # points tracing the circle mark called ``name``.
+    mark = comparison_widget.iw._astro_im._scatter_marks[f"__circle__{name}"]
+    return np.hypot(np.asarray(mark.x) - around[0], np.asarray(mark.y) - around[1])
 
 
 def test_show_circle_draws_bqplot_circle():
@@ -301,7 +318,7 @@ def test_show_circle_draws_bqplot_circle():
     # "star" in the click handler and in generate_table.
     from bqplot import Lines
 
-    comparison_widget, _ = _viewer_with_target()
+    comparison_widget, ccd = _viewer_with_target()
 
     comparison_widget.show_circle()
 
@@ -309,15 +326,16 @@ def test_show_circle_draws_bqplot_circle():
     assert comparison_widget._circle_name not in comparison_widget.iw.catalog_labels
 
     # ...it should be a Lines mark tracing a circle of the default radius,
-    # 2.5 arcmin at 0.56 arcsec/pixel, centered on the target.
+    # 2.5 arcmin at the image's own pixel scale, centered on the target.
     mark_key = f"__circle__{comparison_widget._circle_name}"
     mark = comparison_widget.iw._astro_im._scatter_marks[mark_key]
     assert isinstance(mark, Lines)
     assert mark in comparison_widget.iw._astro_im._figure.marks
 
-    expected_radius = ((2.5 * u.arcmin) / (0.56 * u.arcsec / u.pixel)).to(u.pixel).value
-    radii = np.hypot(np.asarray(mark.x) - 1500.0, np.asarray(mark.y) - 1000.0)
-    np.testing.assert_allclose(radii, expected_radius, atol=1)
+    expected_radius = 2.5 * 60 / _image_pixel_scale(ccd)
+    np.testing.assert_allclose(
+        _circle_radii(comparison_widget), expected_radius, atol=1
+    )
 
     comparison_widget.remove_circle()
     assert mark_key not in comparison_widget.iw._astro_im._scatter_marks
@@ -325,6 +343,150 @@ def test_show_circle_draws_bqplot_circle():
 
     # Removing when no circle is shown should not raise.
     comparison_widget.remove_circle()
+
+
+def test_show_circle_radius_uses_image_pixel_scale():
+    # The 2.5 arcmin circle should be 2.5 arcmin on this image, whatever its
+    # pixel scale (issue #762), unless a pixel scale is given.
+    comparison_widget, ccd = _viewer_with_target(scale_factor=2)
+    pixel_scale = _image_pixel_scale(ccd)
+    assert pixel_scale == pytest.approx(1.116, abs=0.001)
+
+    comparison_widget.show_circle()
+    np.testing.assert_allclose(
+        _circle_radii(comparison_widget), 2.5 * 60 / pixel_scale, atol=0.5
+    )
+
+    comparison_widget.show_circle(pixel_scale=0.5 * u.arcsec / u.pixel)
+    np.testing.assert_allclose(_circle_radii(comparison_widget), 300, atol=0.5)
+
+
+def test_tess_field_view_shows_whole_image():
+    # The full field view should show the whole image, centred on the image,
+    # even when the target is far from the centre of the image.
+    comparison_widget, ccd = _viewer_with_target(target_x=2500, target_y=400)
+    comparison_widget.iw.set_viewport(center=comparison_widget.target_coord, fov=100)
+
+    comparison_widget.tess_field_view()
+
+    viewport = comparison_widget.iw.get_viewport(sky_or_pixel="pixel")
+    n_y, n_x = ccd.shape
+    np.testing.assert_allclose(
+        viewport["center"], ((n_x - 1) / 2, (n_y - 1) / 2), atol=0.5
+    )
+    assert viewport["fov"] == pytest.approx(max(ccd.shape))
+
+
+def test_tess_field_zoom_view_centred_on_target():
+    # The zoomed view should be centred on the target wherever the view was
+    # before, so that the target and its circle are on screen.
+    comparison_widget, ccd = _viewer_with_target(target_x=2500, target_y=400)
+
+    comparison_widget.tess_field_zoom_view()
+
+    viewport = comparison_widget.iw.get_viewport(sky_or_pixel="pixel")
+    np.testing.assert_allclose(viewport["center"], (2500, 400), atol=0.5)
+    sky_viewport = comparison_widget.iw.get_viewport(sky_or_pixel="sky")
+    assert sky_viewport["fov"].to_value(u.arcmin) == pytest.approx(6)
+    np.testing.assert_allclose(
+        _circle_radii(comparison_widget, around=(2500, 400)),
+        2.5 * 60 / _image_pixel_scale(ccd),
+        atol=1,
+    )
+
+
+def test_tess_field_zoom_view_draws_photometry_aperture():
+    # The zoomed view can show the target's photometry aperture, at its real
+    # size, as well as the 2.5 arcmin circle; without an aperture radius no
+    # aperture is drawn.
+    comparison_widget, _ = _viewer_with_target()
+
+    comparison_widget.tess_field_zoom_view(aperture_radius=12 * u.pixel)
+    np.testing.assert_allclose(
+        _circle_radii(comparison_widget, name="target aperture"), 12, atol=0.01
+    )
+
+    marks = comparison_widget.iw._astro_im._scatter_marks
+    # The aperture is too small to see on the full field view, so that view
+    # does not draw it.
+    for view in ("tess_field_zoom_view", "tess_field_view"):
+        comparison_widget.tess_field_zoom_view(aperture_radius=12 * u.pixel)
+        getattr(comparison_widget, view)()
+        assert "__circle__target aperture" not in marks
+        assert "__circle__target circle" in marks
+
+
+def _label_texts(comparison_widget):
+    # The text of every star label the viewer is showing, sorted.
+    marks = comparison_widget._label_marks.values()
+    return sorted(text for mark in marks for text in mark.text)
+
+
+def test_tess_field_zoom_view_turns_labels_button_off():
+    # The zoomed view removes the labels, so the button that shows them should
+    # say the labels are off, and pressing it should show them again.
+    comparison_widget = _viewer_with_targets_also_in_catalogs()
+    button = comparison_widget._show_labels_button
+    button.value = True
+
+    comparison_widget.tess_field_zoom_view()
+
+    assert not button.value
+    assert button.description == button.descriptions[False]
+    assert not comparison_widget._label_marks
+
+
+@pytest.mark.parametrize("labels_on_before", [False, True])
+def test_tess_field_view_shows_labels(labels_on_before):
+    # The field image in the TESS follow-up guidelines names each marked star,
+    # so the full field view shows the labels, whether or not they were on,
+    # and the button that shows them says they are on.
+    comparison_widget = _viewer_with_targets_also_in_catalogs()
+    button = comparison_widget._show_labels_button
+    button.value = labels_on_before
+
+    comparison_widget.tess_field_view()
+
+    assert button.value
+    assert button.description == button.descriptions[True]
+    assert _label_texts(comparison_widget) == ["C4", "T1", "T2", "V3"]
+
+
+def test_tess_field_view_shows_labels_removed_behind_the_button():
+    # Labels removed without the button, which still says they are on, are
+    # shown again by the full field view.
+    comparison_widget = _viewer_with_targets_also_in_catalogs()
+    comparison_widget._show_labels_button.value = True
+    comparison_widget.remove_labels()
+
+    comparison_widget.tess_field_view()
+
+    assert _label_texts(comparison_widget) == ["C4", "T1", "T2", "V3"]
+
+
+@pytest.mark.parametrize("view", ["tess_field_view", "tess_field_zoom_view"])
+def test_tess_views_show_north_and_east_arrows(view):
+    # The image is shown as it is in the file, which is rarely north up, so
+    # the views draw arrows pointing north and east, labelled N and E.
+    comparison_widget, ccd = _viewer_with_target(target_x=2500, target_y=400)
+
+    getattr(comparison_widget, view)()
+
+    marks = comparison_widget.iw._astro_im._scatter_marks
+    arrows = marks["__arrows__north east"]
+    labels = marks["__arrows__north east labels"]
+    assert list(labels.text) == ["N", "E"]
+    viewport = comparison_widget.iw.get_viewport(sky_or_pixel="pixel")
+    half_width = viewport["fov"] / 2
+    for line, expected_angle in zip(range(2), [0, 90], strict=True):
+        x, y = np.asarray(arrows.x)[line], np.asarray(arrows.y)[line]
+        # The arrows are inside the view...
+        assert np.all(np.abs(x - viewport["center"][0]) < half_width)
+        assert np.all(np.abs(y - viewport["center"][1]) < half_width)
+        # ...and point north and east.
+        start, end = ccd.wcs.pixel_to_world(x[[0, -1]], y[[0, -1]])
+        angle = start.position_angle(end).to_value(u.deg)
+        assert (angle - expected_angle + 180) % 360 - 180 == pytest.approx(0, abs=1)
 
 
 @pytest.mark.parametrize("has_target_list", [True, False])
@@ -1103,6 +1265,82 @@ def existing_list_viewer(image_with_fake_catalogs, shared_source_list):
     # A viewer showing the shared source list on the image with the fake
     # catalogs.
     return _existing_list_viewer_for(image_with_fake_catalogs, shared_source_list)
+
+
+def test_show_source_list_loads_image_and_existing_list(
+    image_with_fake_catalogs, shared_source_list
+):
+    # One public call shows an existing source list on an image, as choosing
+    # "Use an existing source list", the list and the image on screen does.
+    comparison_widget = cf.ComparisonViewer()
+
+    comparison_widget.show_source_list(
+        Path(image_with_fake_catalogs), Path(shared_source_list)
+    )
+
+    assert comparison_widget._mode.value == "existing"
+    assert comparison_widget.fits_file.path == Path(image_with_fake_catalogs)
+    _assert_shows_shared_list(comparison_widget)
+    # Nothing is written and no catalog is queried.
+    assert not Path(_saved_source_list_file()).exists()
+    assert cf.crossmatch_APASS2VSX.call_count == 0
+
+
+def _north_and_east(image):
+    # The directions of north and east at the center of an image, each as the
+    # x and y parts of a step one pixel long. Up is +y and left is -x.
+    n_y, n_x = image.data.shape
+    center = ((n_x - 1) / 2, (n_y - 1) / 2)
+    return [
+        sky_direction_on_image(image.wcs, *center, angle) for angle in (0, 90) * u.deg
+    ]
+
+
+def test_show_source_list_north_up_shows_turned_image(
+    image_with_fake_catalogs, shared_source_list
+):
+    # With north_up the viewer shows a copy of the image turned north up and
+    # east left, marks the stars where they are on that copy, and leaves the
+    # image file alone.
+    image_path = Path(image_with_fake_catalogs)
+    file_before = image_path.read_bytes()
+    expected = north_up_east_left(make_ey_uma_image())
+    comparison_widget = cf.ComparisonViewer()
+
+    comparison_widget.show_source_list(
+        image_path, Path(shared_source_list), north_up=True
+    )
+
+    # On the image as stored north is up but east is to the right.
+    _, east_as_stored = _north_and_east(make_ey_uma_image())
+    assert east_as_stored[0] > 0.99
+    north, east = _north_and_east(comparison_widget.iw.get_image())
+    assert north[1] > 0.99
+    assert east[0] < -0.99
+
+    table = comparison_widget.generate_table()
+    assert list(table["star_id"]) == [star[0] for star in SHARED_STARS[:4]]
+    x, y = expected.wcs.world_to_pixel(table["coord"])
+    np.testing.assert_allclose(table["x"], x, atol=1e-3)
+    np.testing.assert_allclose(table["y"], y, atol=1e-3)
+    assert image_path.read_bytes() == file_before
+
+
+def test_north_up_image_is_only_for_viewing_an_existing_list(
+    image_with_fake_catalogs, shared_source_list
+):
+    # A source list generated on screen records pixel positions, which have to
+    # be those on the image as stored, so generating goes back to that image.
+    comparison_widget = cf.ComparisonViewer()
+    comparison_widget.show_source_list(
+        Path(image_with_fake_catalogs), Path(shared_source_list), north_up=True
+    )
+
+    comparison_widget._mode.value = "generate"
+
+    # East is to the right, as on the image as stored.
+    _, east = _north_and_east(comparison_widget.iw.get_image())
+    assert east[0] > 0.99
 
 
 def test_mode_starts_unanswered_and_rest_of_widget_waits_for_it(
