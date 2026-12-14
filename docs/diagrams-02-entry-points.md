@@ -2,7 +2,7 @@
 
 stellarphot has **no command-line scripts**. There are three ways in:
 
-1. **The Jupyter launcher** — `.jp_app_launcher_stellarphot.yaml` registers ten
+1. **The Jupyter launcher** — `.jp_app_launcher_stellarphot.yaml` registers eleven
    notebooks with `jupyter-app-launcher`, organized into three catalogs.
 2. **The public import API** — `from stellarphot import ...` re-exports the
    core data classes and catalog fetchers.
@@ -65,6 +65,7 @@ flowchart LR
         nb_fit1["Initial exoplanet model"]:::nb
         nb_fit2["Second exoplanet model fit"]:::nb
         nb_exotic["Exoplanet model fit<br/>with EXOTIC"]:::nb
+        nb_field["TESS field images"]:::nb
     end
 
     review1["ReviewSettings([Camera,<br/>Observatory, PassbandMap])"]:::widget
@@ -76,6 +77,7 @@ flowchart LR
     calib["transform_to_catalog()"]:::api
     fitstack["TessAnalysisInputControls +<br/>TransitModelFit + TransitModelOptions"]:::widget
     exotic["exotic_settings_widget() +<br/>populate_TOI_boxes()"]:::widget
+    fieldview["ComparisonViewer"]:::widget
 
     apphot["AperturePhotometry"]:::api
 
@@ -90,6 +92,7 @@ flowchart LR
     nb_fit1 --> fitstack
     nb_fit2 --> fitstack
     nb_exotic --> exotic
+    nb_field --> fieldview
 
     click nb01 href "../stellarphot/notebooks/01-initial-settings.ipynb" "01-initial-settings.ipynb"
     click nb02 href "../stellarphot/notebooks/02-seeing-and-comparison.ipynb" "02-seeing-and-comparison.ipynb"
@@ -101,6 +104,7 @@ flowchart LR
     click nb_fit1 href "../stellarphot/notebooks/tess-initial-model-fit.ipynb" "tess-initial-model-fit.ipynb"
     click nb_fit2 href "../stellarphot/notebooks/tess-second-model-fit.ipynb" "tess-second-model-fit.ipynb"
     click nb_exotic href "../stellarphot/notebooks/tess-EXOTIC-fit.ipynb" "tess-EXOTIC-fit.ipynb"
+    click nb_field href "../stellarphot/notebooks/tess-field-images.ipynb" "tess-field-images.ipynb"
     click review1 href "../stellarphot/gui/custom_widgets.py" "custom_widgets.py"
     click cas href "../stellarphot/gui/profile_and_comps.py" "profile_and_comps.py"
     click review3 href "../stellarphot/gui/custom_widgets.py" "custom_widgets.py"
@@ -110,6 +114,7 @@ flowchart LR
     click calib href "../stellarphot/utils/magnitude_transforms.py" "magnitude_transforms.py"
     click fitstack href "../stellarphot/transit_fitting/core.py" "transit_fitting/core.py"
     click exotic href "../stellarphot/gui/transit_fitting_gui.py" "gui/transit_fitting_gui.py"
+    click fieldview href "../stellarphot/gui/comparison_functions.py" "gui/comparison_functions.py"
     click apphot href "../stellarphot/photometry/photometry.py" "photometry.py"
 ```
 
@@ -126,6 +131,7 @@ What sits behind each widget:
 | Calibrate magnitudes | [`transform-to-appas-dr9.ipynb`](../stellarphot/notebooks/transform-to-appas-dr9.ipynb) | `transform_to_catalog()`, `vsx_vizier()`, `PhotometryData` |
 | Initial / Second exoplanet model | [`tess-initial-model-fit.ipynb`](../stellarphot/notebooks/tess-initial-model-fit.ipynb), [`tess-second-model-fit.ipynb`](../stellarphot/notebooks/tess-second-model-fit.ipynb) | `TessAnalysisInputControls`, `filter_by_dates()`, `TransitModelFit`, `TransitModelOptions`, `TOI`, `plot_transit_lightcurve()` |
 | Exoplanet model fit with EXOTIC | [`tess-EXOTIC-fit.ipynb`](../stellarphot/notebooks/tess-EXOTIC-fit.ipynb) | `exotic_settings_widget()`, `populate_TOI_boxes()`, `get_values_from_widget()`, `generate_json_file_name()` |
+| TESS field images | [`tess-field-images.ipynb`](../stellarphot/notebooks/tess-field-images.ipynb) | `ComparisonViewer` (`show_source_list()`, `tess_field_view()`, `tess_field_zoom_view()`), `TessSubmission` |
 
 ## Public import API
 
