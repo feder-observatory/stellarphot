@@ -67,6 +67,12 @@ New Features
   ``color_est`` column to ``transform_to_catalog()`` as the new
   ``color_fallback_column`` to calibrate stars the catalog has no color for;
   the "Calibrate magnitudes" notebook does this. [#754]
++ New notebook ``tess-field-images.ipynb`` makes the field image, and the
+  optional zoomed-in field image, that TESS follow-up submissions need when
+  the event is on the target. The comparison-star viewer's field views now
+  draw north and east arrows, the zoomed view can draw the target's
+  aperture, and ``show_source_list()`` loads an image with an existing
+  source list. [#797]
 
 Other Changes and Additions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -233,6 +239,10 @@ Bug Fixes
   comparison stars in a regenerated source list may change. [#743]
 + The comparison-star viewer's fallback target position is now the image
   center; x and y had been swapped. [#743]
++ The comparison-star viewer's 2.5 arcmin circle around the target now uses
+  the image's own pixel scale; it had assumed 0.56 arcsec/pixel. The zoomed
+  field view is now centered on the target, the full view on the image, and
+  both keep the labels button in step with the labels. [#762, #797]
 + Star labels in the comparison-star viewer are redrawn when the stars are
   reloaded instead of keeping the old labels. [#746]
 + ``multi_image_photometry()`` now raises an informative ``RuntimeError`` when
