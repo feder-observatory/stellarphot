@@ -366,6 +366,11 @@ Bug Fixes
   group. They used to be readable and writable by their owner alone,
   whatever the umask. A file saved by an earlier version is corrected the
   next time it is saved. [#790]
++ The RMS in the legend for the top (blue) row of the transit plot is now the
+  scatter of the unbinned points drawn in that row, not of the binned data. A
+  new ``row_spacing`` argument of ``plot_transit_lightcurve`` sets the vertical
+  distance between the rows, so a shallow transit can be shown on a narrow
+  range. [#796]
 
 2.1.2 (2026-07-19)
 -------------------
