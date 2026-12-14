@@ -11,6 +11,7 @@ from astropy.coordinates import SkyCoord
 from astropy.coordinates.name_resolve import NameResolveError
 from astropy.table import Table, vstack
 from astropy.utils.masked import Masked
+from astropy.wcs.utils import proj_plane_pixel_scales
 from astrowidgets.bqplot import ImageWidget
 from bqplot import Label, Lines
 from ipyautoui.custom import FileChooser
@@ -451,6 +452,7 @@ class ComparisonViewer:
         comparison_catalog="APASS DR9",
     ):
         self._circle_name = "target circle"
+        self._aperture_name = "target aperture"
         # Maps a catalog label to the bqplot Label mark holding the text
         # labels for that catalog's stars.
         self._label_marks = {}
@@ -824,6 +826,28 @@ class ComparisonViewer:
             "chooser copies it to the source list file."
         )
         self._update_comparisons()
+
+    def show_source_list(self, image, source_list):
+        """
+        Show an existing source list on an image.
+
+        Parameters
+        ----------
+        image : str or `pathlib.Path`
+            Path of the FITS image to show. It must have a WCS.
+
+        source_list : str or `pathlib.Path`
+            Path of the source list to show.
+
+        Notes
+        -----
+        This does what choosing "Use an existing source list", then the source
+        list, then the image does on screen. The list is view only, nothing is
+        written, and no catalog is queried.
+        """
+        self._mode.value = "existing"
+        self._choose_source_list.value = str(Path(source_list).resolve())
+        self.fits_file.file_chooser.value = str(Path(image).resolve())
 
     def _reset_source_list_chooser(self):
         # After this, choosing any file, even the last one again, is a change.
@@ -1539,7 +1563,45 @@ class ComparisonViewer:
             self.iw._astro_im._scatter_marks.pop(f"__label__{name}", None)
         self.iw._astro_im._update_marks()
 
-    def show_circle(self, radius=2.5 * u.arcmin, pixel_scale=0.56 * u.arcsec / u.pixel):
+    def _show_circle_mark(self, name, radius_pixels, color):
+        """
+        Draw a circle around the target.
+
+        Parameters
+        ----------
+        name : str
+            Name of the circle; drawing a circle with the same name replaces it.
+
+        radius_pixels : float
+            Radius of the circle, in pixels.
+
+        color : str
+            Color of the circle.
+
+        Notes
+        -----
+        The circle is a bqplot Lines mark rather than a catalog marker: catalog
+        marker sizes are in screen pixels, so they cannot represent a fixed
+        on-sky radius, and a catalog entry would also show up as a clickable
+        "star" in the click handler and in generate_table. The mark goes in the
+        viewer's own mark dictionary, the same pattern show_labels uses, so the
+        circle survives the viewer's _update_marks calls.
+        """
+        x, y = self.iw.get_image().wcs.world_to_pixel(self.target_coord)
+        theta = np.linspace(0, 2 * np.pi, 200)
+        mark = Lines(
+            x=x + radius_pixels * np.cos(theta),
+            y=y + radius_pixels * np.sin(theta),
+            scales={
+                "x": self.iw._astro_im._scales["x"],
+                "y": self.iw._astro_im._scales["y"],
+            },
+            colors=[color],
+        )
+        self.iw._astro_im._scatter_marks[f"__circle__{name}"] = mark
+        self.iw._astro_im._update_marks()
+
+    def show_circle(self, radius=2.5 * u.arcmin, pixel_scale=None):
         """
         Show a circle around the target.
 
@@ -1550,37 +1612,27 @@ class ComparisonViewer:
             Radius of circle. The default is ``2.5*u.arcmin``.
 
         pixel_scale : `astropy.units.Quantity`, optional
-            Pixel scale of image. The default is ``0.56*u.arcsec/u.pixel``.
+            Pixel scale of image, in angle per pixel. The default is the pixel
+            scale of the image's WCS.
 
         Returns
         -------
 
         None
             Circle is shown around the target.
-        """
-        radius_pixels = (radius / pixel_scale).to(u.pixel).value
 
-        # Draw the circle as a bqplot Lines mark rather than a catalog
-        # marker: catalog marker sizes are in screen pixels, so they cannot
-        # represent a fixed on-sky radius, and a catalog entry would also
-        # show up as a clickable "star" in the click handler and in
-        # generate_table.
-        x, y = self.iw.get_image().wcs.world_to_pixel(self.target_coord)
-        theta = np.linspace(0, 2 * np.pi, 200)
-        mark = Lines(
-            x=x + radius_pixels * np.cos(theta),
-            y=y + radius_pixels * np.sin(theta),
-            scales={
-                "x": self.iw._astro_im._scales["x"],
-                "y": self.iw._astro_im._scales["y"],
-            },
-            colors=["yellow"],
-        )
-        # Put the mark in the viewer's own mark dictionary, the same pattern
-        # show_labels uses, so the circle survives the viewer's _update_marks
-        # calls.
-        self.iw._astro_im._scatter_marks[f"__circle__{self._circle_name}"] = mark
-        self.iw._astro_im._update_marks()
+        Notes
+        -----
+        The pixel scale used to be fixed at 0.56 arcsec/pixel, which made the
+        circle the wrong size on images with any other pixel scale (issue
+        #762). The scale from the WCS is the mean of the scales along the two
+        pixel axes.
+        """
+        if pixel_scale is None:
+            scales = proj_plane_pixel_scales(self.iw.get_image().wcs)
+            pixel_scale = scales.mean() * u.deg / u.pixel
+        radius_pixels = (radius / pixel_scale).to(u.pixel).value
+        self._show_circle_mark(self._circle_name, radius_pixels, "yellow")
 
     def remove_circle(self):
         """
@@ -1595,30 +1647,113 @@ class ComparisonViewer:
         self.iw._astro_im._scatter_marks.pop(f"__circle__{self._circle_name}", None)
         self.iw._astro_im._update_marks()
 
+    def show_north_east_arrows(self):
+        """
+        Show arrows pointing north and east, labelled N and E, in the lower
+        left part of the current view.
+
+        Returns
+        -------
+
+        None
+            Arrows are shown on the image.
+
+        Notes
+        -----
+        The viewer shows the image as it is in the file, which is rarely north
+        up and east left, the orientation the TESS follow-up guidelines ask
+        for. The arrows show the orientation instead. They are drawn for the
+        current view, so call this again after changing the view.
+        """
+        wcs = self.iw.get_image().wcs
+        viewport = self.iw.get_viewport(sky_or_pixel="pixel")
+        center_x, center_y = viewport["center"]
+        fov = viewport["fov"]
+        x0, y0 = center_x - 0.3 * fov, center_y - 0.3 * fov
+        length = 0.12 * fov
+
+        start = wcs.pixel_to_world(x0, y0)
+        xs, ys, label_x, label_y = [], [], [], []
+        for angle in (0, 90) * u.deg:
+            # A short step along the sky in the direction wanted, turned into
+            # a direction on the image.
+            end = start.directional_offset_by(angle, 10 * u.arcsec)
+            dx, dy = np.array(wcs.world_to_pixel(end)) - np.array([x0, y0])
+            norm = np.hypot(dx, dy)
+            dx, dy = dx / norm, dy / norm
+            xs.append([x0, x0 + length * dx])
+            ys.append([y0, y0 + length * dy])
+            label_x.append(x0 + 1.2 * length * dx)
+            label_y.append(y0 + 1.2 * length * dy)
+
+        scales = {
+            "x": self.iw._astro_im._scales["x"],
+            "y": self.iw._astro_im._scales["y"],
+        }
+        marks = self.iw._astro_im._scatter_marks
+        marks["__arrows__north east"] = Lines(
+            x=np.array(xs), y=np.array(ys), scales=scales, colors=["cyan"]
+        )
+        marks["__arrows__north east labels"] = Label(
+            x=np.array(label_x),
+            y=np.array(label_y),
+            text=["N", "E"],
+            scales=scales,
+            colors=["cyan"],
+            default_size=15,
+            align="middle",
+        )
+        self.iw._astro_im._update_marks()
+
+    def _remove_aperture(self):
+        """
+        Remove the photometry aperture drawn around the target, if there is one.
+        """
+        self.iw._astro_im._scatter_marks.pop(f"__circle__{self._aperture_name}", None)
+        self.iw._astro_im._update_marks()
+
+    def _labels_off(self):
+        """
+        Remove the star labels and set the labels button to match.
+        """
+        self.remove_labels()
+        # Setting the button calls remove_labels again and updates the button's
+        # description.
+        self._show_labels_button.value = False
+
     def tess_field_view(self):
         """
-        Show the whole TESS field of view including circle around target,
-        but hide labels.
+        Show the whole image with a circle around the target and arrows
+        pointing north and east, but no labels.
 
         Returns
         -------
 
         None
             Shows image as described above.
+
+        Notes
+        -----
+        This is the field image the TESS follow-up guidelines ask for (file 5).
+        The view is centred on the image, not the target, so that all of the
+        image is shown. Labels are turned off because there are too many of
+        them on the whole image to read, and the photometry aperture drawn by
+        `tess_field_zoom_view` is removed because it is too small to see.
         """
+        n_y, n_x = self.iw.get_image().data.shape
+        self.iw.set_viewport(center=((n_x - 1) / 2, (n_y - 1) / 2), fov=max(n_x, n_y))
 
-        # Show whole field of view
-        self.iw.set_viewport(fov=max(self.ccd.data.shape))
-
-        # Show the circle
         self.show_circle()
+        self._remove_aperture()
 
-        # Turn off labels -- too cluttered
-        self.remove_labels()
+        self._labels_off()
 
-    def tess_field_zoom_view(self, width=6 * u.arcmin):
+        self.show_north_east_arrows()
+
+    def tess_field_zoom_view(self, width=6 * u.arcmin, aperture_radius=None):
         """
-        Zoom in on the TESS field of view.
+        Show the area around the target, with a circle around the target and
+        arrows pointing north and east, but no labels.
 
         Parameters
         ----------
@@ -1626,18 +1761,41 @@ class ComparisonViewer:
         width : `astropy.units.Quantity`, optional
             Width of field of view. The default is ``6*u.arcmin``.
 
+        aperture_radius : `astropy.units.Quantity`, optional
+            Radius of the photometry aperture of the target, in pixels or as an
+            angle. If given, the aperture is drawn around the target.
+
         Returns
         -------
 
         None
             Zooms in on the image as described above.
-        """
 
-        # Turn off labels -- too cluttered
-        self.remove_labels()
+        Notes
+        -----
+        This is the zoomed-in field image the TESS follow-up guidelines ask
+        for (file 12). The guidelines ask for it when an event is seen on the
+        target and the target's aperture overlaps a nearby star, which is why
+        the aperture can be drawn. Only the aperture is drawn, not the
+        annulus, as the guidelines advise.
+        """
+        self._labels_off()
 
         # The viewport accepts an angular field of view directly
-        self.iw.set_viewport(fov=width)
+        self.iw.set_viewport(center=self.target_coord, fov=width)
 
-        # Show the circle
         self.show_circle()
+
+        if aperture_radius is None:
+            self._remove_aperture()
+        else:
+            if aperture_radius.unit.is_equivalent(u.pixel):
+                radius_pixels = aperture_radius.to_value(u.pixel)
+            else:
+                scales = proj_plane_pixel_scales(self.iw.get_image().wcs)
+                radius_pixels = (aperture_radius / (scales.mean() * u.deg)).to_value(
+                    u.dimensionless_unscaled
+                )
+            self._show_circle_mark(self._aperture_name, radius_pixels, "magenta")
+
+        self.show_north_east_arrows()
