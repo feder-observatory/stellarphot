@@ -70,9 +70,9 @@ New Features
 + New notebook ``tess-field-images.ipynb`` makes the field image, and the
   optional zoomed-in field image, that TESS follow-up submissions need when
   the event is on the target. The comparison-star viewer's field views now
-  draw north and east arrows, the zoomed view can draw the target's
-  aperture, and ``show_source_list()`` loads an image with an existing
-  source list. [#797]
+  draw north and east arrows, the full view shows the star labels, the
+  zoomed view can draw the target's aperture, and ``show_source_list()``
+  loads an image with an existing source list. [#797]
 + New function ``stellarphot.utils.north_up_east_left()`` turns an image and
   its WCS so that north is as close to up, and east to left, as quarter turns
   and a mirror flip allow. The TESS field images are made this way, through

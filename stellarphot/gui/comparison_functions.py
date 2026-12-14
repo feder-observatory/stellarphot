@@ -1737,10 +1737,24 @@ class ComparisonViewer:
         # description.
         self._show_labels_button.value = False
 
+    def _labels_on(self):
+        """
+        Show the star labels and set the labels button to match.
+        """
+        if self._show_labels_button.value:
+            # The button already says the labels are on, so setting it would
+            # do nothing; redraw them in case they were removed without it.
+            self.remove_labels()
+            self.show_labels()
+        else:
+            # Setting the button shows the labels and updates the button's
+            # description.
+            self._show_labels_button.value = True
+
     def tess_field_view(self):
         """
-        Show the whole image with a circle around the target and arrows
-        pointing north and east, but no labels.
+        Show the whole image with the star labels, a circle around the target
+        and arrows pointing north and east.
 
         Returns
         -------
@@ -1752,9 +1766,10 @@ class ComparisonViewer:
         -----
         This is the field image the TESS follow-up guidelines ask for (file 5).
         The view is centred on the image, not the target, so that all of the
-        image is shown. Labels are turned off because there are too many of
-        them on the whole image to read, and the photometry aperture drawn by
-        `tess_field_zoom_view` is removed because it is too small to see.
+        image is shown. The labels are shown because the sample field image
+        in the guidelines names each marked star. The photometry aperture
+        drawn by `tess_field_zoom_view` is removed because it is too small to
+        see.
         """
         n_y, n_x = self.iw.get_image().data.shape
         self.iw.set_viewport(center=((n_x - 1) / 2, (n_y - 1) / 2), fov=max(n_x, n_y))
@@ -1762,7 +1777,7 @@ class ComparisonViewer:
         self.show_circle()
         self._remove_aperture()
 
-        self._labels_off()
+        self._labels_on()
 
         self.show_north_east_arrows()
 

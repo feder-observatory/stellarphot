@@ -416,19 +416,52 @@ def test_tess_field_zoom_view_draws_photometry_aperture():
         assert "__circle__target circle" in marks
 
 
-@pytest.mark.parametrize("view", ["tess_field_view", "tess_field_zoom_view"])
-def test_tess_views_turn_labels_button_off(view):
-    # The views remove the labels, so the button that shows them should say
-    # the labels are off, and pressing it should show them again.
-    comparison_widget, _ = _viewer_with_target()
+def _label_texts(comparison_widget):
+    # The text of every star label the viewer is showing, sorted.
+    marks = comparison_widget._label_marks.values()
+    return sorted(text for mark in marks for text in mark.text)
+
+
+def test_tess_field_zoom_view_turns_labels_button_off():
+    # The zoomed view removes the labels, so the button that shows them should
+    # say the labels are off, and pressing it should show them again.
+    comparison_widget = _viewer_with_targets_also_in_catalogs()
     button = comparison_widget._show_labels_button
     button.value = True
 
-    getattr(comparison_widget, view)()
+    comparison_widget.tess_field_zoom_view()
 
     assert not button.value
     assert button.description == button.descriptions[False]
     assert not comparison_widget._label_marks
+
+
+@pytest.mark.parametrize("labels_on_before", [False, True])
+def test_tess_field_view_shows_labels(labels_on_before):
+    # The field image in the TESS follow-up guidelines names each marked star,
+    # so the full field view shows the labels, whether or not they were on,
+    # and the button that shows them says they are on.
+    comparison_widget = _viewer_with_targets_also_in_catalogs()
+    button = comparison_widget._show_labels_button
+    button.value = labels_on_before
+
+    comparison_widget.tess_field_view()
+
+    assert button.value
+    assert button.description == button.descriptions[True]
+    assert _label_texts(comparison_widget) == ["C4", "T1", "T2", "V3"]
+
+
+def test_tess_field_view_shows_labels_removed_behind_the_button():
+    # Labels removed without the button, which still says they are on, are
+    # shown again by the full field view.
+    comparison_widget = _viewer_with_targets_also_in_catalogs()
+    comparison_widget._show_labels_button.value = True
+    comparison_widget.remove_labels()
+
+    comparison_widget.tess_field_view()
+
+    assert _label_texts(comparison_widget) == ["C4", "T1", "T2", "V3"]
 
 
 @pytest.mark.parametrize("view", ["tess_field_view", "tess_field_zoom_view"])
