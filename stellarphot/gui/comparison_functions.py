@@ -32,6 +32,10 @@ from stellarphot.utils.comparison_utils import (
     mag_scale,
     set_up,
 )
+from stellarphot.utils.image_orientation import (
+    north_up_east_left,
+    sky_direction_on_image,
+)
 
 __all__ = ["make_markers", "wrap", "ComparisonViewer"]
 
@@ -453,6 +457,8 @@ class ComparisonViewer:
     ):
         self._circle_name = "target circle"
         self._aperture_name = "target aperture"
+        # Whether show_source_list was asked for the image north up.
+        self._north_up = False
         # Maps a catalog label to the bqplot Label mark holding the text
         # labels for that catalog's stars.
         self._label_marks = {}
@@ -566,7 +572,14 @@ class ComparisonViewer:
         # Read in the ccd data here and load the image into viewer instead of doing
         # it behind the scenes in set_up and make_markers
         self.ccd = self.fits_file.ccd
-        self.fits_file.load_in_image_widget(self.iw)
+        # A generated source list records pixel positions, which have to be
+        # those on the image as stored, so only an existing list, which is
+        # view only, is shown on the turned image.
+        if self._north_up and self._mode.value == "existing":
+            self.ccd = north_up_east_left(self.ccd)
+            self.iw.load_image(self.ccd)
+        else:
+            self.fits_file.load_in_image_widget(self.iw)
 
         legend = self._legend
         if self._mode.value == "existing":
@@ -827,7 +840,7 @@ class ComparisonViewer:
         )
         self._update_comparisons()
 
-    def show_source_list(self, image, source_list):
+    def show_source_list(self, image, source_list, north_up=False):
         """
         Show an existing source list on an image.
 
@@ -839,12 +852,21 @@ class ComparisonViewer:
         source_list : str or `pathlib.Path`
             Path of the source list to show.
 
+        north_up : bool, optional
+            If ``True``, show a copy of the image turned so that north is as
+            close to up, and east as close to left, as quarter turns and a
+            mirror flip allow. The image file is not changed.
+
         Notes
         -----
         This does what choosing "Use an existing source list", then the source
         list, then the image does on screen. The list is view only, nothing is
         written, and no catalog is queried.
+
+        The turned copy is made by `stellarphot.utils.north_up_east_left`. It
+        is shown only while an existing source list is being viewed.
         """
+        self._north_up = north_up
         self._mode.value = "existing"
         self._choose_source_list.value = str(Path(source_list).resolve())
         self.fits_file.file_chooser.value = str(Path(image).resolve())
@@ -1672,15 +1694,9 @@ class ComparisonViewer:
         x0, y0 = center_x - 0.3 * fov, center_y - 0.3 * fov
         length = 0.12 * fov
 
-        start = wcs.pixel_to_world(x0, y0)
         xs, ys, label_x, label_y = [], [], [], []
         for angle in (0, 90) * u.deg:
-            # A short step along the sky in the direction wanted, turned into
-            # a direction on the image.
-            end = start.directional_offset_by(angle, 10 * u.arcsec)
-            dx, dy = np.array(wcs.world_to_pixel(end)) - np.array([x0, y0])
-            norm = np.hypot(dx, dy)
-            dx, dy = dx / norm, dy / norm
+            dx, dy = sky_direction_on_image(wcs, x0, y0, angle)
             xs.append([x0, x0 + length * dx])
             ys.append([y0, y0 + length * dy])
             label_x.append(x0 + 1.2 * length * dx)

@@ -22,6 +22,7 @@ from astrowidgets.bqplot import ImageWidget
 from stellarphot import SourceListData
 from stellarphot.gui import comparison_functions as cf
 from stellarphot.settings import PhotometryWorkingDirSettings
+from stellarphot.utils import north_up_east_left, sky_direction_on_image
 
 CCD_SHAPE = [2048, 3073]
 
@@ -1250,6 +1251,63 @@ def test_show_source_list_loads_image_and_existing_list(
     # Nothing is written and no catalog is queried.
     assert not Path(_saved_source_list_file()).exists()
     assert cf.crossmatch_APASS2VSX.call_count == 0
+
+
+def _north_and_east(image):
+    # The directions of north and east at the center of an image, each as the
+    # x and y parts of a step one pixel long. Up is +y and left is -x.
+    n_y, n_x = image.data.shape
+    center = ((n_x - 1) / 2, (n_y - 1) / 2)
+    return [
+        sky_direction_on_image(image.wcs, *center, angle) for angle in (0, 90) * u.deg
+    ]
+
+
+def test_show_source_list_north_up_shows_turned_image(
+    image_with_fake_catalogs, shared_source_list
+):
+    # With north_up the viewer shows a copy of the image turned north up and
+    # east left, marks the stars where they are on that copy, and leaves the
+    # image file alone.
+    image_path = Path(image_with_fake_catalogs)
+    file_before = image_path.read_bytes()
+    expected = north_up_east_left(make_ey_uma_image())
+    comparison_widget = cf.ComparisonViewer()
+
+    comparison_widget.show_source_list(
+        image_path, Path(shared_source_list), north_up=True
+    )
+
+    # On the image as stored north is up but east is to the right.
+    _, east_as_stored = _north_and_east(make_ey_uma_image())
+    assert east_as_stored[0] > 0.99
+    north, east = _north_and_east(comparison_widget.iw.get_image())
+    assert north[1] > 0.99
+    assert east[0] < -0.99
+
+    table = comparison_widget.generate_table()
+    assert list(table["star_id"]) == [star[0] for star in SHARED_STARS[:4]]
+    x, y = expected.wcs.world_to_pixel(table["coord"])
+    np.testing.assert_allclose(table["x"], x, atol=1e-3)
+    np.testing.assert_allclose(table["y"], y, atol=1e-3)
+    assert image_path.read_bytes() == file_before
+
+
+def test_north_up_image_is_only_for_viewing_an_existing_list(
+    image_with_fake_catalogs, shared_source_list
+):
+    # A source list generated on screen records pixel positions, which have to
+    # be those on the image as stored, so generating goes back to that image.
+    comparison_widget = cf.ComparisonViewer()
+    comparison_widget.show_source_list(
+        Path(image_with_fake_catalogs), Path(shared_source_list), north_up=True
+    )
+
+    comparison_widget._mode.value = "generate"
+
+    # East is to the right, as on the image as stored.
+    _, east = _north_and_east(comparison_widget.iw.get_image())
+    assert east[0] > 0.99
 
 
 def test_mode_starts_unanswered_and_rest_of_widget_waits_for_it(
