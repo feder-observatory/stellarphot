@@ -73,6 +73,10 @@ New Features
   draw north and east arrows, the zoomed view can draw the target's
   aperture, and ``show_source_list()`` loads an image with an existing
   source list. [#797]
++ New function ``stellarphot.utils.north_up_east_left()`` turns an image and
+  its WCS so that north is as close to up, and east to left, as quarter turns
+  and a mirror flip allow. The TESS field images are made this way, through
+  ``show_source_list(..., north_up=True)``. [#797]
 
 Other Changes and Additions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
