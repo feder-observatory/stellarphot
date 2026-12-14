@@ -77,6 +77,9 @@ New Features
   its WCS so that north is as close to up, and east to left, as quarter turns
   and a mirror flip allow. The TESS field images are made this way, through
   ``show_source_list(..., north_up=True)``. [#797]
++ The ``tess-field-images.ipynb`` notebook is now in the JupyterLab launcher,
+  as "TESS field images" in the "Stellarphot 3 - analysis and tools"
+  section. [#798]
 
 Other Changes and Additions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -63,7 +63,7 @@ flowchart LR
     classDef ui fill:#fff3e0,stroke:#ef6c00,color:#212121
     classDef output fill:#f3e5f5,stroke:#7b1fa2,color:#212121
 
-    nb["notebooks/<br/>(10 launcher notebooks)"]:::ui
+    nb["notebooks/<br/>(11 launcher notebooks)"]:::ui
     gui["gui/"]:::ui
     sett["settings/"]:::ui
     phot["photometry/"]:::engine
