@@ -183,7 +183,51 @@ def plot_transit_lightcurve(
     bin_size,
     low=0.82,
     high=1.06,
+    row_spacing=0.04,
 ):
+    """Plot a transit light curve in the layout TFOP SG1 asks for.
+
+    Parameters
+    ----------
+
+    photometry : `stellarphot.PhotometryData`
+        The unbinned photometry of the night, with a ``normalized_flux`` column.
+
+    mod : `stellarphot.transit_fitting.TransitModelFit`
+        The transit model, set up on the binned photometry.
+
+    tess_info : `stellarphot.io.TOI`
+        The TESS information about the target.
+
+    bin_size : `astropy.units.Quantity`
+        The size of the bins the model was fit to, shown in the legend.
+
+    low : float, optional
+        The bottom of the vertical range of the plot.
+
+    high : float, optional
+        The top of the vertical range of the plot.
+
+    row_spacing : float, optional
+        The vertical distance between adjacent rows of the light curve, in
+        normalized flux. The detrended row is drawn one spacing below the
+        unbinned row and the row with the transit fit two spacings below.
+
+    Returns
+    -------
+
+    None
+        The plot is drawn on a new figure and saved to a PNG file in the
+        current directory.
+
+    Notes
+    -----
+    The RMS in the legend entry of the top row is the scatter of the
+    unbinned points drawn in that row, as the TFOP SG1 guidelines ask.
+
+    For a shallow transit, narrowing ``low`` and ``high`` without also
+    reducing ``row_spacing`` can push the lower rows off the plot.
+    """
     # These affect spacing of lines on final plot
     scale = 0.15 * (high - low)
     shift = -0.72 * (high - low)
@@ -213,7 +257,9 @@ def plot_transit_lightcurve(
     rel_detrended_flux_rms = np.std(rel_detrended_flux)
     rel_model_rms = np.std(flux_full_detrend_model - rel_detrended_flux)
 
-    rel_flux_rms = np.std(mod.data)
+    # The scatter of the unbinned points drawn in the top row; NaN points are
+    # not drawn, so they are left out of it.
+    rel_flux_rms = np.nanstd(photometry["normalized_flux"])
 
     fig, ax = plt.subplots(1, 1, figsize=(8, 11))
 
@@ -227,7 +273,7 @@ def plot_transit_lightcurve(
 
     plt.plot(
         mod.times,
-        flux_full_detrend - 0.04,
+        flux_full_detrend - row_spacing,
         ".",
         c="r",
         ms=4,
@@ -237,7 +283,7 @@ def plot_transit_lightcurve(
 
     plt.plot(
         mod.times,
-        flux_full_detrend - 0.08,
+        flux_full_detrend - 2 * row_spacing,
         ".",
         c="g",
         ms=4,
@@ -246,7 +292,7 @@ def plot_transit_lightcurve(
     )
     plt.plot(
         mod.times,
-        flux_full_detrend_model - 0.08,
+        flux_full_detrend_model - 2 * row_spacing,
         c="g",
         ms=4,
         label=f"rel_flux_T1 Transit Model ([P={mod.params['period'].value:.4f}], "
