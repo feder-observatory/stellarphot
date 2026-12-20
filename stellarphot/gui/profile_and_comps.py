@@ -37,7 +37,7 @@ class ComparisonAndSeeing(ipw.VBox):
         )
 
     def _recheck_saturation(self, change):
-        # The camera is saved on the seeing profile tab, usually after the
+        # A camera can be saved on the seeing profile tab after the
         # comparison candidates have been found, so check them against it
         # when the comparison tab is opened.
         if change["new"] == self.tabs.children.index(self.comparison.box):

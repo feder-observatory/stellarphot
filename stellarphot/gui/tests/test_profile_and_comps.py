@@ -25,9 +25,9 @@ class TestComparisonAndSeeing:
         ComparisonAndSeeing()
 
     def test_opening_comparison_tab_rechecks_saturation(self, mocker):
-        # Regression test for #801. The camera is saved on the seeing profile
-        # tab after the comparison candidates have been found, so they are
-        # checked against it when the comparison tab is opened.
+        # Regression test for #801. The camera can be saved on the seeing
+        # profile tab after the comparison candidates have been found, so
+        # they are checked against it when the comparison tab is opened.
         comp = ComparisonAndSeeing()
         recheck = mocker.patch.object(comp.comparison, "recheck_saturation")
         assert comp.tabs.selected_index == 0

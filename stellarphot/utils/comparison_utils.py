@@ -281,7 +281,7 @@ def in_field(apass_good_coord, ccd, apass, good_stars, padding=0):
     return ent
 
 
-def brightest_pixel(coords, ccd, half_width=PEAK_HALF_WIDTH):
+def brightest_pixel(coords, ccd):
     """
     Find the largest pixel value near each of a set of sky positions.
 
@@ -294,18 +294,13 @@ def brightest_pixel(coords, ccd, half_width=PEAK_HALF_WIDTH):
     ccd : `astropy.nddata.CCDData`
         Image to look in. Its WCS turns the positions into pixels.
 
-    half_width : int, optional
-        Number of pixels looked at on each side of a position, so the square
-        of pixels looked at is ``2 * half_width + 1`` on a side. Default is
-        ``PEAK_HALF_WIDTH``, 10 pixels.
-
     Returns
     -------
 
     `numpy.ndarray` of float
-        The largest finite pixel value in the square around each position.
-        It is NaN for a position whose square is off the image or has no
-        finite pixel in it.
+        The largest pixel value in the square around each position. It is
+        NaN for a position whose square is off the image or holds a pixel
+        that is not finite.
 
     Notes
     -----
@@ -314,9 +309,14 @@ def brightest_pixel(coords, ccd, half_width=PEAK_HALF_WIDTH):
     can record has no usable photometry (issue #801). A square around the
     catalog position is used, not the single pixel at it, because the
     position of the star on the image can differ from the catalog position
-    by a few pixels.
+    by a few pixels. The square reaches ``PEAK_HALF_WIDTH``, 10 pixels, to
+    each side of the position. That number was chosen as comfortably more
+    than a few pixels; it was not measured.
+
+    A pixel that is not finite gives NaN, not the largest of the other
+    pixels, because the photometry counts a star with such a pixel in its
+    aperture as saturated.
     """
-    ny, nx = ccd.data.shape
     x, y = ccd.wcs.all_world2pix(coords.ra, coords.dec, 0)
     x = np.atleast_1d(x)
     y = np.atleast_1d(y)
@@ -327,10 +327,9 @@ def brightest_pixel(coords, ccd, half_width=PEAK_HALF_WIDTH):
         x_center = int(np.rint(x[i]))
         y_center = int(np.rint(y[i]))
         box = ccd.data[
-            max(y_center - half_width, 0) : max(y_center + half_width + 1, 0),
-            max(x_center - half_width, 0) : max(x_center + half_width + 1, 0),
+            max(y_center - PEAK_HALF_WIDTH, 0) : max(y_center + PEAK_HALF_WIDTH + 1, 0),
+            max(x_center - PEAK_HALF_WIDTH, 0) : max(x_center + PEAK_HALF_WIDTH + 1, 0),
         ]
-        finite = box[np.isfinite(box)]
-        if finite.size:
-            peaks[i] = finite.max()
+        if box.size and np.isfinite(box).all():
+            peaks[i] = box.max()
     return peaks

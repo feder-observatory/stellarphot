@@ -1,4 +1,5 @@
 import gzip
+import json
 import os
 import warnings
 from pathlib import Path
@@ -24,9 +25,10 @@ from stellarphot.gui import comparison_functions as cf
 from stellarphot.settings import (
     Camera,
     PartialPhotometrySettings,
+    PhotometrySettings,
     PhotometryWorkingDirSettings,
 )
-from stellarphot.settings.constants import TEST_CAMERA_VALUES
+from stellarphot.settings.constants import TEST_CAMERA_VALUES, TEST_PHOTOMETRY_SETTINGS
 from stellarphot.utils import north_up_east_left, sky_direction_on_image
 
 CCD_SHAPE = [2048, 3073]
@@ -921,12 +923,15 @@ def test_comparison_candidates_near_the_edge_are_left_out(tmp_path, mocker):
     assert comparisons["x"][0] == pytest.approx(1200.0, abs=0.5)
 
 
-def _save_camera_in_working_folder():
+def _save_camera_in_working_folder(full=False):
     # Save the test camera, whose largest usable value is 50000 adu, in the
-    # settings of the working folder, as the seeing profile widget does.
-    PhotometryWorkingDirSettings().save(
-        PartialPhotometrySettings(camera=Camera(**TEST_CAMERA_VALUES)), update=True
-    )
+    # settings of the working folder: alone, as the seeing profile widget
+    # does, or as part of a full set of photometry settings.
+    if full:
+        settings = PhotometrySettings(**TEST_PHOTOMETRY_SETTINGS)
+    else:
+        settings = PartialPhotometrySettings(camera=Camera(**TEST_CAMERA_VALUES))
+    PhotometryWorkingDirSettings().save(settings, update=not full)
 
 
 def _comparison_xs(comparison_widget):
@@ -946,10 +951,13 @@ _ONE_FINE_TWO_TOO_BRIGHT = {
 }
 
 
-def test_candidates_saturated_or_close_to_it_are_left_out(tmp_path, mocker):
+@pytest.mark.parametrize("full_settings", [False, True])
+def test_candidates_saturated_or_close_to_it_are_left_out(
+    tmp_path, mocker, full_settings
+):
     # Regression test for #801. A candidate that saturates the camera has no
     # usable photometry and had to be taken out of the list by hand.
-    _save_camera_in_working_folder()
+    _save_camera_in_working_folder(full=full_settings)
     path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
     comparison_widget = _viewer_in_mode("generate")
     _choose_image(comparison_widget, path)
@@ -959,18 +967,42 @@ def test_candidates_saturated_or_close_to_it_are_left_out(tmp_path, mocker):
     # A message says how many were left out, and why.
     messages = _legend_messages(comparison_widget)
     assert len(messages) == 1
-    assert "2 comparison candidates" in messages[0]
+    assert "2 comparison candidates were left out because they are" in messages[0]
     assert "saturat" in messages[0]
     # The limit is 80% of the camera's 50000 adu.
     assert "40000" in messages[0]
     # Each one left out is listed with its brightest pixel.
-    assert "49000" in messages[0]
-    assert "60000" in messages[0]
+    assert "x 1000, y 1000: 49000" in messages[0]
+    assert "x 1400, y 1000: 60000" in messages[0]
 
 
-def test_candidates_are_not_checked_for_saturation_without_a_camera(tmp_path, mocker):
-    # The limit comes from the camera saved in the working folder. With no
-    # camera there is no limit, and nothing is left out or said.
+def test_candidate_near_a_pixel_with_no_value_is_left_out(tmp_path, mocker):
+    # The photometry counts a star as saturated if a pixel in its aperture
+    # has no value.
+    _save_camera_in_working_folder()
+    path = _fake_catalogs(tmp_path, mocker, pixels={(1203, 1000): np.nan})
+    comparison_widget = _viewer_in_mode("generate")
+    _choose_image(comparison_widget, path)
+
+    assert _comparison_xs(comparison_widget) == [1000, 1400]
+
+    # Only one is left out, so the message is about one.
+    messages = _legend_messages(comparison_widget)
+    assert len(messages) == 1
+    assert "1 comparison candidate was left out because it is" in messages[0]
+    assert "x 1200, y 1000: no value" in messages[0]
+
+
+def test_candidates_are_not_checked_with_settings_from_a_newer_stellarphot(
+    tmp_path, mocker
+):
+    # Settings written by a newer stellarphot cannot be read, so there is no
+    # camera to take the limit from. The stars are still shown.
+    _save_camera_in_working_folder()
+    settings_file = PhotometryWorkingDirSettings().partial_settings_file
+    settings = json.loads(settings_file.read_text())
+    settings["settings_version"] = 999
+    settings_file.write_text(json.dumps(settings))
     path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
     comparison_widget = _viewer_in_mode("generate")
     _choose_image(comparison_widget, path)
@@ -982,37 +1014,73 @@ def test_candidates_are_not_checked_for_saturation_without_a_camera(tmp_path, mo
 def test_recheck_saturation_uses_a_camera_saved_after_the_stars_were_found(
     tmp_path, mocker
 ):
-    # In notebook 2 the image is chosen, and the candidates found, before
-    # the camera is saved on the seeing profile tab.
+    # The candidates are found when "generate" is answered. A camera can be
+    # saved on the seeing profile tab after that.
     path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
     comparison_widget = _viewer_in_mode("generate")
+    save_bar = comparison_widget._comparison_save_bar
     _choose_image(comparison_widget, path)
+    # With no camera there is no limit, and nothing is left out or said.
     assert _comparison_xs(comparison_widget) == [1000, 1200, 1400]
+    assert _legend_messages(comparison_widget) == []
+    _click_save(comparison_widget)
+    assert not save_bar.unsaved_changes
 
     _save_camera_in_working_folder()
     comparison_widget.recheck_saturation()
 
     assert _comparison_xs(comparison_widget) == [1200]
     assert len(_legend_messages(comparison_widget)) == 1
+    # The stars on screen are no longer the ones in the file.
+    assert save_bar.unsaved_changes
     # The catalogs are not asked again.
     assert cf.crossmatch_APASS2VSX.call_count == 1
 
 
-def test_recheck_saturation_leaves_the_stars_alone_when_the_limit_is_unchanged(
-    tmp_path, mocker
+def test_recheck_saturation_leaves_the_stars_alone_when_none_is_too_bright(
+    viewer_with_fake_catalogs,
 ):
-    # Redrawing puts back comparison stars the user has clicked to remove,
-    # so it is done only when the limit has changed.
-    _save_camera_in_working_folder()
-    path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
-    comparison_widget = _viewer_in_mode("generate")
-    _choose_image(comparison_widget, path)
+    # Redrawing puts back comparison stars the user has clicked to remove
+    # and makes a saved list unsaved, so it is done only when the candidates
+    # left out change. Here a camera is saved, but no candidate is near its
+    # limit.
+    comparison_widget = viewer_with_fake_catalogs
     _click(comparison_widget, 1200, 1000)
-    assert _comparison_xs(comparison_widget) == []
+    _click_save(comparison_widget)
+    assert _comparison_xs(comparison_widget) == [1000, 1400]
 
+    _save_camera_in_working_folder()
     comparison_widget.recheck_saturation()
 
-    assert _comparison_xs(comparison_widget) == []
+    assert _comparison_xs(comparison_widget) == [1000, 1400]
+    assert not comparison_widget._comparison_save_bar.unsaved_changes
+
+
+def test_camera_saved_while_an_existing_list_is_in_use_applies_on_return(
+    tmp_path, mocker
+):
+    # The file saved before the camera has every candidate in it. Back in
+    # generate mode fewer are shown, so the list on screen is not the saved
+    # one.
+    path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
+    comparison_widget = _viewer_in_mode("generate")
+    save_bar = comparison_widget._comparison_save_bar
+    _choose_image(comparison_widget, path)
+    _click_save(comparison_widget)
+
+    comparison_widget._mode.value = "existing"
+    _save_camera_in_working_folder()
+    # Nothing is rechecked or redrawn while an existing list is in use.
+    redraw = mocker.spy(comparison_widget, "_update_comparisons")
+    comparison_widget.recheck_saturation()
+    assert redraw.call_count == 0
+
+    comparison_widget._mode.value = "generate"
+
+    assert _comparison_xs(comparison_widget) == [1200]
+    assert save_bar.unsaved_changes
+    assert not save_bar.bn_save.disabled
+    assert "not been saved" in save_bar.message.value
 
 
 @pytest.fixture
