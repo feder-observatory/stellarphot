@@ -28,6 +28,7 @@ from stellarphot.settings import (
 )
 from stellarphot.utils.comparison_utils import (
     EDGE_PADDING,
+    brightest_pixel,
     crossmatch_APASS2VSX,
     in_field,
     mag_scale,
@@ -48,6 +49,11 @@ TARGET_MATCH_RADIUS = 2 * u.arcsec
 
 # At most this many star_ids are listed in a message.
 MAX_IDS_LISTED = 10
+
+# A comparison candidate is left out when its brightest pixel on the image is
+# above this fraction of the camera's largest usable value. See the Notes of
+# ComparisonViewer._without_saturated.
+SATURATION_FRACTION = 0.8
 
 # What the help and the legend say depends on whether an existing source
 # list is shown or one is generated.
@@ -536,6 +542,8 @@ class ComparisonViewer:
         self._generated = None
         # Counts the catalog queries, to tell one generated list from the next.
         self._generation = 0
+        # The saturation limit used for the comparison stars on screen.
+        self._saturation_limit_shown = None
         # What the last save wrote and where: (the path of the existing list
         # copied, or the generation of the generated list; the file written).
         # Saving to that file again replaces it without asking.
@@ -668,21 +676,125 @@ class ComparisonViewer:
         """
         Mark the stars the catalog queries found.
         """
-        _, targets, vsx, comparisons = self._generated
+        _, targets, vsx, candidates = self._generated
         # Set the object here so that the viewer is properly centered
         self._set_object()
+        comparisons, left_out_message = self._without_saturated(candidates)
         make_markers(
             self.iw, targets, vsx, comparisons, name_or_coord=self.target_coord
         )
         children = [self._legend]
-        if len(comparisons) == 0:
+        if len(candidates) == 0:
             children.append(
                 ipw.HTML(
                     value="<p style='color: red'>No comparison stars found "
                     "within the magnitude limits</p>"
                 )
             )
+        if left_out_message:
+            children.append(ipw.HTML(value=f"<p>{html.escape(left_out_message)}</p>"))
         self._legend_spinner_box.children = children
+
+    def _saturation_limit(self):
+        """
+        The pixel value above which a comparison candidate is left out, or
+        `None` if no camera has been saved in the working folder.
+        """
+        try:
+            self.photometry_settings.load()
+        except ValueError:
+            # No settings yet, or settings that cannot be used. Whatever
+            # could be read is still on the settings object.
+            pass
+        settings = (
+            self.photometry_settings.settings
+            or self.photometry_settings.partial_settings
+        )
+        camera = getattr(settings, "camera", None)
+        if camera is None:
+            return None
+        return SATURATION_FRACTION * camera.max_data_value.value
+
+    def _without_saturated(self, candidates):
+        """
+        Take out the comparison candidates that are saturated, or close to
+        it, on the image.
+
+        Parameters
+        ----------
+        candidates : `astropy.table.Table`
+            The comparison candidates, with their positions in a ``coords``
+            column.
+
+        Returns
+        -------
+        comparisons : `astropy.table.Table`
+            The candidates whose brightest pixel is not above the limit. All
+            of them when there is no limit.
+
+        message : str
+            Which candidates were left out, and why. Empty if none were.
+
+        Notes
+        -----
+        Only this one image is looked at, and a star can be sharper, or the
+        sky clearer, in a later image. That is why the limit is
+        ``SATURATION_FRACTION`` of the camera's largest usable value and not
+        the value itself.
+        """
+        limit = self._saturation_limit()
+        self._saturation_limit_shown = limit
+        if limit is None or len(candidates) == 0:
+            return candidates, ""
+
+        peaks = brightest_pixel(candidates["coords"], self.ccd)
+        too_bright = peaks > limit
+        n_left_out = int(too_bright.sum())
+        if n_left_out == 0:
+            return candidates, ""
+
+        x, y = self.ccd.wcs.all_world2pix(
+            candidates["coords"].ra, candidates["coords"].dec, 0
+        )
+        listed = "; ".join(
+            f"x {x[i]:.0f}, y {y[i]:.0f}: {peaks[i]:.0f}"
+            for i in np.flatnonzero(too_bright)
+        )
+        if n_left_out == 1:
+            what = "1 comparison candidate was left out because it is"
+            pixels = "Its brightest pixel is"
+        else:
+            what = f"{n_left_out} comparison candidates were left out because they are"
+            pixels = "Their brightest pixels are"
+        message = (
+            f"{what} saturated, or close to it, on this image. {pixels} above "
+            f"{limit:.0f}, which is {SATURATION_FRACTION:.0%} of the largest "
+            f"usable value of the camera in this folder's settings. Left "
+            f"out: {listed}"
+        )
+        return candidates[~too_bright], message
+
+    def recheck_saturation(self):
+        """
+        Check the comparison candidates against the camera that is in the
+        working folder's settings now, and redraw the stars if the limit
+        has changed.
+
+        Notes
+        -----
+        The candidates are checked when they are found, but the camera can
+        be saved after that: in the combined seeing profile and comparison
+        star viewer the image is chosen before the camera is. The stars are
+        redrawn only if the limit has changed because redrawing puts back
+        comparison stars that were clicked to remove them.
+        """
+        if self._mode.value != "generate" or not self._have_generated_stars():
+            return
+        if self._saturation_limit() == self._saturation_limit_shown:
+            return
+        # The stars on screen change, so they are no longer the stars saved.
+        self._generation += 1
+        self._update_comparisons(requery=False)
 
     @property
     def fits_file(self):
