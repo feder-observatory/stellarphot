@@ -539,14 +539,11 @@ class ComparisonViewer:
         self._loaded_stars = None
         # The stars the catalog queries found, and the image they were found
         # for, kept so that coming back to generating a list does not query
-        # again: (image path, targets, variables, comparison stars).
+        # again: (image path, targets, variables, comparison stars, message
+        # about comparison candidates left out as saturated).
         self._generated = None
-        # Counts the generated lists shown, to tell one from the next.
+        # Counts the catalog queries, to tell one generated list from the next.
         self._generation = 0
-        # The rows of the comparison candidates that were left out of the
-        # generated list on screen, or None if the candidates have not been
-        # shown yet.
-        self._left_out_shown = None
         # What the last save wrote and where: (the path of the existing list
         # copied, or the generation of the generated list; the file written).
         # Saving to that file again replaces it without asking.
@@ -650,9 +647,8 @@ class ComparisonViewer:
                 self.fits_file.path,
                 self.targets_from_file,
                 self.vsx,
-                apass_comps,
+                *self._without_saturated(apass_comps),
             )
-            self._left_out_shown = None
             self._show_generated_stars()
         except Exception as err:
             # An exception raised here is invisible to the user -- this runs in
@@ -665,6 +661,8 @@ class ComparisonViewer:
             )
             self._legend_spinner_box.children = [legend, error_message]
             raise
+        else:
+            self._generation += 1
 
     def _have_generated_stars(self):
         """
@@ -678,15 +676,14 @@ class ComparisonViewer:
         """
         Mark the stars the catalog queries found.
         """
-        _, targets, vsx, candidates = self._generated
+        _, targets, vsx, comparisons, left_out_message = self._generated
         # Set the object here so that the viewer is properly centered
         self._set_object()
-        comparisons, left_out, left_out_message = self._without_saturated(candidates)
         make_markers(
             self.iw, targets, vsx, comparisons, name_or_coord=self.target_coord
         )
         children = [self._legend]
-        if len(candidates) == 0:
+        if len(comparisons) == 0:
             children.append(
                 ipw.HTML(
                     value="<p style='color: red'>No comparison stars found "
@@ -696,11 +693,6 @@ class ComparisonViewer:
         if left_out_message:
             children.append(ipw.HTML(value=f"<p>{html.escape(left_out_message)}</p>"))
         self._legend_spinner_box.children = children
-        if left_out != self._left_out_shown:
-            # These are not the stars that were shown, and perhaps saved,
-            # before.
-            self._generation += 1
-            self._left_out_shown = left_out
 
     def _saturation_limit(self):
         """
@@ -738,9 +730,6 @@ class ComparisonViewer:
         comparisons : `astropy.table.Table`
             The candidates that are kept. All of them when there is no limit.
 
-        left_out : tuple of int
-            The rows of the candidates that were left out.
-
         message : str
             How many candidates were left out. Empty if none were.
 
@@ -754,42 +743,26 @@ class ComparisonViewer:
         A candidate with a pixel near it that is not finite is left out too,
         because the photometry counts a star with such a pixel in its
         aperture as saturated.
+
+        This is done once, when the catalogs are queried, so that the stars
+        shown for an image do not change after they have been saved. A
+        camera saved later is used at the next query.
         """
         limit = self._saturation_limit()
         if limit is None or len(candidates) == 0:
-            return candidates, (), ""
+            return candidates, ""
 
         peaks = brightest_pixel(candidates["coords"], self.ccd)
         # Written this way round so that a peak of NaN is left out.
         left_out = ~(peaks <= limit)
         if not left_out.any():
-            return candidates, (), ""
+            return candidates, ""
 
         message = (
             "Saturated or nearly saturated comparison stars omitted: "
             f"{left_out.sum()}"
         )
-        return candidates[~left_out], tuple(np.flatnonzero(left_out)), message
-
-    def recheck_saturation(self):
-        """
-        Check the comparison candidates against the camera that is in the
-        working folder's settings now, and redraw the stars if that changes
-        which candidates are left out.
-
-        Notes
-        -----
-        The candidates are checked when they are found, which is when
-        generating a list is chosen, but a camera can be saved after that.
-        The stars are redrawn only if the candidates left out change,
-        because redrawing puts back comparison stars that were clicked to
-        remove them and means the list has to be saved again.
-        """
-        if self._mode.value != "generate" or not self._have_generated_stars():
-            return
-        _, left_out, _ = self._without_saturated(self._generated[3])
-        if left_out != self._left_out_shown:
-            self._update_comparisons(requery=False)
+        return candidates[~left_out], message
 
     @property
     def fits_file(self):

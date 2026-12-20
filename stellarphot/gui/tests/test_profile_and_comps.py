@@ -24,21 +24,6 @@ class TestComparisonAndSeeing:
         # Just make sure we can create the object
         ComparisonAndSeeing()
 
-    def test_opening_comparison_tab_rechecks_saturation(self, mocker):
-        # Regression test for #801. The camera can be saved on the seeing
-        # profile tab after the comparison candidates have been found, so
-        # they are checked against it when the comparison tab is opened.
-        comp = ComparisonAndSeeing()
-        recheck = mocker.patch.object(comp.comparison, "recheck_saturation")
-        assert comp.tabs.selected_index == 0
-
-        comp.tabs.selected_index = 1
-        assert recheck.call_count == 1
-
-        # Going back to the seeing profile tab does not.
-        comp.tabs.selected_index = 0
-        assert recheck.call_count == 1
-
     @pytest.mark.remote_data
     def test_setting_fits_file_in_comp_affects_seeing(self, tmp_path):
         # The only tricky-ish thing this class does is make sure that the

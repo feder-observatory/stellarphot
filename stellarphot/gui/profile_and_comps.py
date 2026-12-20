@@ -20,7 +20,6 @@ class ComparisonAndSeeing(ipw.VBox):
             titles=["Seeing Profile", "Comparison Stars"],
         )
         self.children = [self.tabs]
-        self.tabs.observe(self._recheck_saturation, "selected_index")
         self.comparison.fits_file.file_chooser.observe(
             self._make_observer(
                 self.comparison.fits_file.file_chooser,
@@ -35,13 +34,6 @@ class ComparisonAndSeeing(ipw.VBox):
             ),
             "_value",
         )
-
-    def _recheck_saturation(self, change):
-        # A camera can be saved on the seeing profile tab after the
-        # comparison candidates have been found, so check them against it
-        # when the comparison tab is opened.
-        if change["new"] == self.tabs.children.index(self.comparison.box):
-            self.comparison.recheck_saturation()
 
     @staticmethod
     def _make_observer(source, target):

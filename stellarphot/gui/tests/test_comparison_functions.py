@@ -973,6 +973,12 @@ def test_candidates_saturated_or_close_to_it_are_left_out(
     # camera's 50000 adu, so the candidate at 49000 is one of them.
     assert _legend_messages(comparison_widget) == [_omitted_message(2)]
 
+    # The message is still there when the stars are shown again.
+    comparison_widget._mode.value = "existing"
+    comparison_widget._mode.value = "generate"
+    assert _comparison_xs(comparison_widget) == [1200]
+    assert _legend_messages(comparison_widget) == [_omitted_message(2)]
+
 
 def test_candidate_near_a_pixel_with_no_value_is_left_out(tmp_path, mocker):
     # The photometry counts a star as saturated if a pixel in its aperture
@@ -1004,76 +1010,30 @@ def test_candidates_are_not_checked_with_settings_from_a_newer_stellarphot(
     assert _legend_messages(comparison_widget) == []
 
 
-def test_recheck_saturation_uses_a_camera_saved_after_the_stars_were_found(
+def test_camera_saved_after_the_stars_were_found_is_used_at_the_next_query(
     tmp_path, mocker
 ):
-    # The candidates are found when "generate" is answered. A camera can be
-    # saved on the seeing profile tab after that.
+    # The candidates are checked once, when the catalogs are asked, so that
+    # the stars on screen stay the ones that were saved.
     path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
     comparison_widget = _viewer_in_mode("generate")
-    save_bar = comparison_widget._comparison_save_bar
     _choose_image(comparison_widget, path)
     # With no camera there is no limit, and nothing is left out or said.
     assert _comparison_xs(comparison_widget) == [1000, 1200, 1400]
     assert _legend_messages(comparison_widget) == []
     _click_save(comparison_widget)
-    assert not save_bar.unsaved_changes
 
     _save_camera_in_working_folder()
-    comparison_widget.recheck_saturation()
+    comparison_widget._mode.value = "existing"
+    comparison_widget._mode.value = "generate"
+
+    assert _comparison_xs(comparison_widget) == [1000, 1200, 1400]
+    assert not comparison_widget._comparison_save_bar.unsaved_changes
+
+    _choose_second_image(comparison_widget, tmp_path)
 
     assert _comparison_xs(comparison_widget) == [1200]
     assert _legend_messages(comparison_widget) == [_omitted_message(2)]
-    # The stars on screen are no longer the ones in the file.
-    assert save_bar.unsaved_changes
-    # The catalogs are not asked again.
-    assert cf.crossmatch_APASS2VSX.call_count == 1
-
-
-def test_recheck_saturation_leaves_the_stars_alone_when_none_is_too_bright(
-    viewer_with_fake_catalogs,
-):
-    # Redrawing puts back comparison stars the user has clicked to remove
-    # and makes a saved list unsaved, so it is done only when the candidates
-    # left out change. Here a camera is saved, but no candidate is near its
-    # limit.
-    comparison_widget = viewer_with_fake_catalogs
-    _click(comparison_widget, 1200, 1000)
-    _click_save(comparison_widget)
-    assert _comparison_xs(comparison_widget) == [1000, 1400]
-
-    _save_camera_in_working_folder()
-    comparison_widget.recheck_saturation()
-
-    assert _comparison_xs(comparison_widget) == [1000, 1400]
-    assert not comparison_widget._comparison_save_bar.unsaved_changes
-
-
-def test_camera_saved_while_an_existing_list_is_in_use_applies_on_return(
-    tmp_path, mocker
-):
-    # The file saved before the camera has every candidate in it. Back in
-    # generate mode fewer are shown, so the list on screen is not the saved
-    # one.
-    path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
-    comparison_widget = _viewer_in_mode("generate")
-    save_bar = comparison_widget._comparison_save_bar
-    _choose_image(comparison_widget, path)
-    _click_save(comparison_widget)
-
-    comparison_widget._mode.value = "existing"
-    _save_camera_in_working_folder()
-    # Nothing is rechecked or redrawn while an existing list is in use.
-    redraw = mocker.spy(comparison_widget, "_update_comparisons")
-    comparison_widget.recheck_saturation()
-    assert redraw.call_count == 0
-
-    comparison_widget._mode.value = "generate"
-
-    assert _comparison_xs(comparison_widget) == [1200]
-    assert save_bar.unsaved_changes
-    assert not save_bar.bn_save.disabled
-    assert "not been saved" in save_bar.message.value
 
 
 @pytest.fixture
