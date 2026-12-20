@@ -388,11 +388,9 @@ Bug Fixes
   new ``row_spacing`` argument of ``plot_transit_lightcurve`` sets the vertical
   distance between the rows, so a shallow transit can be shown on a narrow
   range. [#796]
-+ The table from ``generate_aij_table`` now holds the observation times in a
-  column named ``Label`` instead of ``DATE_OBS``. AstroImageJ could not open a
-  file written from the table, because it reads a time such as
-  ``2024-01-01T01:02:03`` in an ordinary column as hours:minutes:seconds and
-  fails; it reads ``Label`` as row names. [#799]
++ ``generate_aij_table`` now puts the observation times in a ``Label`` column
+  instead of ``DATE_OBS``, so AstroImageJ can open a file written from the
+  table. [#799]
 
 2.1.2 (2026-07-19)
 -------------------
