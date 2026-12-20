@@ -193,3 +193,28 @@ def test_generate_aij_table_target_not_in_comparison_table():
     # ...and the comparison stars should still be labeled as comparisons.
     assert "rel_flux_C2" in aij_table.colnames
     assert "rel_flux_C3" in aij_table.colnames
+
+
+def test_generate_aij_table_observation_times_are_row_labels():
+    # AstroImageJ refuses to open a table that has ISO timestamps in an
+    # ordinary column: it takes any value containing a colon to be
+    # hours:minutes:seconds and fails to turn "2024-01-01T01" into a number.
+    # It does not try to convert the column named "Label", which it reads
+    # as the name of each row, so the observation times must be in a column
+    # with that name and it must come first.
+    phot_table = _make_photometry_table(
+        star_ids=[1, 2],
+        ras=[50.0, 10.0],
+        decs=[45.0, 45.0],
+    )
+    comparison_table = _make_comparison_table(
+        ras=[10.0],
+        decs=[45.0],
+        marker_names=["APASS comparison"],
+    )
+
+    aij_table = generate_aij_table(phot_table, comparison_table)
+
+    assert aij_table.colnames[0] == "Label"
+    assert list(aij_table["Label"]) == ["2024-01-01T01:02:03.456"]
+    assert "DATE_OBS" not in aij_table.colnames
