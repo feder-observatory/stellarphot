@@ -391,6 +391,9 @@ Bug Fixes
 + ``generate_aij_table`` now puts the observation times in a ``Label`` column
   instead of ``DATE_OBS``, so AstroImageJ can open a file written from the
   table. [#799]
++ The comparison-star viewer no longer puts variable or comparison stars within
+  100 pixels of an image edge in a source list. The photometry could not
+  measure them, which left gaps in the star numbers. [#802]
 
 2.1.2 (2026-07-19)
 -------------------
