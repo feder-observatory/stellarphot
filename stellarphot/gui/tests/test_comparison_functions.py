@@ -1,4 +1,5 @@
 import gzip
+import json
 import os
 import warnings
 from pathlib import Path
@@ -21,7 +22,13 @@ from astrowidgets.bqplot import ImageWidget
 
 from stellarphot import SourceListData
 from stellarphot.gui import comparison_functions as cf
-from stellarphot.settings import PhotometryWorkingDirSettings
+from stellarphot.settings import (
+    Camera,
+    PartialPhotometrySettings,
+    PhotometrySettings,
+    PhotometryWorkingDirSettings,
+)
+from stellarphot.settings.constants import TEST_CAMERA_VALUES, TEST_PHOTOMETRY_SETTINGS
 from stellarphot.utils import north_up_east_left, sky_direction_on_image
 
 CCD_SHAPE = [2048, 3073]
@@ -763,10 +770,13 @@ def test_comparison_properties(tmp_path, has_object, source_file_name):
     )
 
 
-def _write_ey_uma_file(tmp_path):
+def _write_ey_uma_file(tmp_path, pixels=None):
     # Write the EY UMa test image to tmp_path. Returns the path of the image
-    # and the image.
+    # and the image. The image is zero except for pixels, a dictionary of
+    # values keyed by pixel position (x, y).
     ccd = make_ey_uma_image()
+    for (x, y), value in (pixels or {}).items():
+        ccd.data[y, x] = value
     path = tmp_path / "test.fits"
     ccd.write(path, overwrite=True)
     return path, ccd
@@ -855,12 +865,17 @@ def test_spinner_cleared_and_error_shown_when_catalog_load_fails(tmp_path, monke
 
 
 def _fake_catalogs(
-    tmp_path, mocker, xs=(1000.0, 1200.0, 1400.0), mags=(9.0, 12.0, 14.0)
+    tmp_path,
+    mocker,
+    xs=(1000.0, 1200.0, 1400.0),
+    mags=(9.0, 12.0, 14.0),
+    pixels=None,
 ):
     # The path of the EY UMa image, with the catalog queries replaced by
     # mocks that return no variables and one comparison candidate at each
     # pixel position in xs (all at y = 1000), with the SR magnitudes in mags.
-    path, ccd = _write_ey_uma_file(tmp_path)
+    # The image is zero except for pixels, as in _write_ey_uma_file.
+    path, ccd = _write_ey_uma_file(tmp_path, pixels=pixels)
     candidates = Table(
         {
             "coords": ccd.wcs.pixel_to_world(list(xs), [1000.0] * len(xs)),
@@ -906,6 +921,119 @@ def test_comparison_candidates_near_the_edge_are_left_out(tmp_path, mocker):
 
     assert len(comparisons) == 1
     assert comparisons["x"][0] == pytest.approx(1200.0, abs=0.5)
+
+
+def _save_camera_in_working_folder(full=False):
+    # Save the test camera, whose largest usable value is 50000 adu, in the
+    # settings of the working folder: alone, as the seeing profile widget
+    # does, or as part of a full set of photometry settings.
+    if full:
+        settings = PhotometrySettings(**TEST_PHOTOMETRY_SETTINGS)
+    else:
+        settings = PartialPhotometrySettings(camera=Camera(**TEST_CAMERA_VALUES))
+    PhotometryWorkingDirSettings().save(settings, update=not full)
+
+
+def _comparison_xs(comparison_widget):
+    # The x pixel positions of the comparison stars offered, rounded.
+    stars = comparison_widget.generate_table()
+    comparisons = stars[stars["marker name"] == "APASS comparison"]
+    return sorted(round(x) for x in comparisons["x"])
+
+
+def _omitted_message(number):
+    # The message shown when number comparison candidates are left out.
+    return f"<p>Saturated or nearly saturated comparison stars omitted: {number}</p>"
+
+
+# Candidates at x = 1000, 1200 and 1400 whose brightest pixels are 49000 adu
+# (close to the test camera's 50000), 30000 and 60000 (above it). The bright
+# pixel of the last one is 4 pixels from the catalog position.
+_ONE_FINE_TWO_TOO_BRIGHT = {
+    (1000, 1000): 49000.0,
+    (1200, 1000): 30000.0,
+    (1404, 1000): 60000.0,
+}
+
+
+@pytest.mark.parametrize("full_settings", [False, True])
+def test_candidates_saturated_or_close_to_it_are_left_out(
+    tmp_path, mocker, full_settings
+):
+    # Regression test for #801. A candidate that saturates the camera has no
+    # usable photometry and had to be taken out of the list by hand.
+    _save_camera_in_working_folder(full=full_settings)
+    path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
+    comparison_widget = _viewer_in_mode("generate")
+    _choose_image(comparison_widget, path)
+
+    assert _comparison_xs(comparison_widget) == [1200]
+
+    # A message says how many were left out. The limit is 80% of the
+    # camera's 50000 adu, so the candidate at 49000 is one of them.
+    assert _legend_messages(comparison_widget) == [_omitted_message(2)]
+
+    # The message is still there when the stars are shown again.
+    comparison_widget._mode.value = "existing"
+    comparison_widget._mode.value = "generate"
+    assert _comparison_xs(comparison_widget) == [1200]
+    assert _legend_messages(comparison_widget) == [_omitted_message(2)]
+
+
+def test_candidate_near_a_pixel_with_no_value_is_left_out(tmp_path, mocker):
+    # The photometry counts a star as saturated if a pixel in its aperture
+    # has no value.
+    _save_camera_in_working_folder()
+    path = _fake_catalogs(tmp_path, mocker, pixels={(1203, 1000): np.nan})
+    comparison_widget = _viewer_in_mode("generate")
+    _choose_image(comparison_widget, path)
+
+    assert _comparison_xs(comparison_widget) == [1000, 1400]
+    assert _legend_messages(comparison_widget) == [_omitted_message(1)]
+
+
+def test_candidates_are_not_checked_with_settings_from_a_newer_stellarphot(
+    tmp_path, mocker
+):
+    # Settings written by a newer stellarphot cannot be read, so there is no
+    # camera to take the limit from. The stars are still shown.
+    _save_camera_in_working_folder()
+    settings_file = PhotometryWorkingDirSettings().partial_settings_file
+    settings = json.loads(settings_file.read_text())
+    settings["settings_version"] = 999
+    settings_file.write_text(json.dumps(settings))
+    path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
+    comparison_widget = _viewer_in_mode("generate")
+    _choose_image(comparison_widget, path)
+
+    assert _comparison_xs(comparison_widget) == [1000, 1200, 1400]
+    assert _legend_messages(comparison_widget) == []
+
+
+def test_camera_saved_after_the_stars_were_found_is_used_at_the_next_query(
+    tmp_path, mocker
+):
+    # The candidates are checked once, when the catalogs are asked, so that
+    # the stars on screen stay the ones that were saved.
+    path = _fake_catalogs(tmp_path, mocker, pixels=_ONE_FINE_TWO_TOO_BRIGHT)
+    comparison_widget = _viewer_in_mode("generate")
+    _choose_image(comparison_widget, path)
+    # With no camera there is no limit, and nothing is left out or said.
+    assert _comparison_xs(comparison_widget) == [1000, 1200, 1400]
+    assert _legend_messages(comparison_widget) == []
+    _click_save(comparison_widget)
+
+    _save_camera_in_working_folder()
+    comparison_widget._mode.value = "existing"
+    comparison_widget._mode.value = "generate"
+
+    assert _comparison_xs(comparison_widget) == [1000, 1200, 1400]
+    assert not comparison_widget._comparison_save_bar.unsaved_changes
+
+    _choose_second_image(comparison_widget, tmp_path)
+
+    assert _comparison_xs(comparison_widget) == [1200]
+    assert _legend_messages(comparison_widget) == [_omitted_message(2)]
 
 
 @pytest.fixture

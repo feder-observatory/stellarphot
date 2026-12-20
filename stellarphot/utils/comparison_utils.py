@@ -7,13 +7,24 @@ from astropy.table import Table
 from stellarphot.catalogs import apass_dr9, refcat2, vsx_vizier
 from stellarphot.core import coords_in_frame
 
-__all__ = ["read_file", "set_up", "crossmatch_APASS2VSX", "mag_scale", "in_field"]
+__all__ = [
+    "read_file",
+    "set_up",
+    "crossmatch_APASS2VSX",
+    "mag_scale",
+    "in_field",
+    "brightest_pixel",
+]
 
 DESC_STYLE = {"description_width": "initial"}
 
 # A variable or comparison star closer than this many pixels to an edge of
 # the image is left out of a source list. See the Notes of `set_up`.
 EDGE_PADDING = 100
+
+# The brightest pixel of a star is looked for this many pixels either side of
+# its catalog position. See the Notes of `brightest_pixel`.
+PEAK_HALF_WIDTH = 10
 
 
 def read_file(radec_file):
@@ -268,3 +279,57 @@ def in_field(apass_good_coord, ccd, apass, good_stars, padding=0):
     nt = apass[good_stars]
     ent = nt[xy_in]
     return ent
+
+
+def brightest_pixel(coords, ccd):
+    """
+    Find the largest pixel value near each of a set of sky positions.
+
+    Parameters
+    ----------
+
+    coords : `astropy.coordinates.SkyCoord`
+        Positions to look near.
+
+    ccd : `astropy.nddata.CCDData`
+        Image to look in. Its WCS turns the positions into pixels.
+
+    Returns
+    -------
+
+    `numpy.ndarray` of float
+        The largest pixel value in the square around each position. It is
+        NaN for a position whose square is off the image or holds a pixel
+        that is not finite.
+
+    Notes
+    -----
+
+    A star whose brightest pixel is at or near the largest value the camera
+    can record has no usable photometry (issue #801). A square around the
+    catalog position is used, not the single pixel at it, because the
+    position of the star on the image can differ from the catalog position
+    by a few pixels. The square reaches ``PEAK_HALF_WIDTH``, 10 pixels, to
+    each side of the position. That number was chosen as comfortably more
+    than a few pixels; it was not measured.
+
+    A pixel that is not finite gives NaN, not the largest of the other
+    pixels, because the photometry counts a star with such a pixel in its
+    aperture as saturated.
+    """
+    x, y = ccd.wcs.all_world2pix(coords.ra, coords.dec, 0)
+    x = np.atleast_1d(x)
+    y = np.atleast_1d(y)
+
+    peaks = np.full(len(x), np.nan)
+    on_sky = np.isfinite(x) & np.isfinite(y)
+    for i in np.flatnonzero(on_sky):
+        x_center = int(np.rint(x[i]))
+        y_center = int(np.rint(y[i]))
+        box = ccd.data[
+            max(y_center - PEAK_HALF_WIDTH, 0) : max(y_center + PEAK_HALF_WIDTH + 1, 0),
+            max(x_center - PEAK_HALF_WIDTH, 0) : max(x_center + PEAK_HALF_WIDTH + 1, 0),
+        ]
+        if box.size and np.isfinite(box).all():
+            peaks[i] = box.max()
+    return peaks

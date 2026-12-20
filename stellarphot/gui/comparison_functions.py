@@ -22,12 +22,14 @@ from stellarphot.gui.custom_widgets import Confirm, SettingWithTitle, Spinner
 from stellarphot.gui.fits_opener import FitsOpener
 from stellarphot.gui.views import ui_generator
 from stellarphot.settings import (
+    NewerFormatError,
     PartialPhotometrySettings,
     PhotometryWorkingDirSettings,
     SourceLocationSettings,
 )
 from stellarphot.utils.comparison_utils import (
     EDGE_PADDING,
+    brightest_pixel,
     crossmatch_APASS2VSX,
     in_field,
     mag_scale,
@@ -48,6 +50,11 @@ TARGET_MATCH_RADIUS = 2 * u.arcsec
 
 # At most this many star_ids are listed in a message.
 MAX_IDS_LISTED = 10
+
+# A comparison candidate is left out when its brightest pixel on the image is
+# above this fraction of the camera's largest usable value. See the Notes of
+# ComparisonViewer._without_saturated.
+SATURATION_FRACTION = 0.8
 
 # What the help and the legend say depends on whether an existing source
 # list is shown or one is generated.
@@ -532,7 +539,8 @@ class ComparisonViewer:
         self._loaded_stars = None
         # The stars the catalog queries found, and the image they were found
         # for, kept so that coming back to generating a list does not query
-        # again: (image path, targets, variables, comparison stars).
+        # again: (image path, targets, variables, comparison stars, message
+        # about comparison candidates left out as saturated).
         self._generated = None
         # Counts the catalog queries, to tell one generated list from the next.
         self._generation = 0
@@ -639,7 +647,7 @@ class ComparisonViewer:
                 self.fits_file.path,
                 self.targets_from_file,
                 self.vsx,
-                apass_comps,
+                *self._without_saturated(apass_comps),
             )
             self._show_generated_stars()
         except Exception as err:
@@ -668,7 +676,7 @@ class ComparisonViewer:
         """
         Mark the stars the catalog queries found.
         """
-        _, targets, vsx, comparisons = self._generated
+        _, targets, vsx, comparisons, left_out_message = self._generated
         # Set the object here so that the viewer is properly centered
         self._set_object()
         make_markers(
@@ -682,7 +690,79 @@ class ComparisonViewer:
                     "within the magnitude limits</p>"
                 )
             )
+        if left_out_message:
+            children.append(ipw.HTML(value=f"<p>{html.escape(left_out_message)}</p>"))
         self._legend_spinner_box.children = children
+
+    def _saturation_limit(self):
+        """
+        The pixel value above which a comparison candidate is left out, or
+        `None` if no camera has been saved in the working folder.
+        """
+        try:
+            self.photometry_settings.load()
+        except (ValueError, NewerFormatError):
+            # No settings yet, or settings that cannot be used. Whatever
+            # could be read is still on the settings object.
+            pass
+        settings = (
+            self.photometry_settings.settings
+            or self.photometry_settings.partial_settings
+        )
+        camera = getattr(settings, "camera", None)
+        if camera is None:
+            return None
+        return SATURATION_FRACTION * camera.max_data_value.value
+
+    def _without_saturated(self, candidates):
+        """
+        Take out the comparison candidates that are saturated, or close to
+        it, on the image.
+
+        Parameters
+        ----------
+        candidates : `astropy.table.Table`
+            The comparison candidates, with their positions in a ``coords``
+            column.
+
+        Returns
+        -------
+        comparisons : `astropy.table.Table`
+            The candidates that are kept. All of them when there is no limit.
+
+        message : str
+            How many candidates were left out. Empty if none were.
+
+        Notes
+        -----
+        Only this one image is looked at, and a star can be sharper, or the
+        sky clearer, in a later image. That is why the limit is
+        ``SATURATION_FRACTION`` of the camera's largest usable value and not
+        the value itself.
+
+        A candidate with a pixel near it that is not finite is left out too,
+        because the photometry counts a star with such a pixel in its
+        aperture as saturated.
+
+        This is done once, when the catalogs are queried, so that the stars
+        shown for an image do not change after they have been saved. A
+        camera saved later is used at the next query.
+        """
+        limit = self._saturation_limit()
+        if limit is None or len(candidates) == 0:
+            return candidates, ""
+
+        peaks = brightest_pixel(candidates["coords"], self.ccd)
+        # Written this way round so that a peak of NaN is left out.
+        left_out = ~(peaks <= limit)
+        if not left_out.any():
+            return candidates, ""
+
+        message = (
+            "Saturated or nearly saturated comparison stars omitted: "
+            f"{left_out.sum()}"
+        )
+        return candidates[~left_out], message
 
     @property
     def fits_file(self):

@@ -164,6 +164,33 @@ def test_set_up_default_padding_is_the_edge_padding(monkeypatch):
     assert list(vsx["id"]) == [0]
 
 
+def test_brightest_pixel_is_largest_value_near_each_star():
+    # Regression test for #801. The brightest pixel near a star is what says
+    # whether the star is saturated, or close to it, on an image.
+    ccd = _non_square_ccd()
+    ccd.data[:] = 100.0
+    # Star 0 has a bright pixel 3 pixels from its catalog position.
+    ccd.data[100, 203] = 40000.0
+    # Star 1 has nothing near it. The bright pixel at x=320 is 20 pixels
+    # away, outside the 10 pixels looked at.
+    ccd.data[60, 320] = 60000.0
+    # Star 2 is off the image.
+    # Star 3 is in a corner. The pixels looked at are cut off at the edge of
+    # the image instead of wrapping round to the brighter pixel on the other
+    # side.
+    ccd.data[2, 398] = 30000.0
+    ccd.data[198, 2] = 70000.0
+    # Star 4 has a pixel with no value near it.
+    ccd.data[152, 103] = np.nan
+    stars = _stars_at(
+        ccd, [200.0, 300.0, 500.0, 397.0, 100.0], [100.0, 60.0, 100.0, 1.0, 150.0]
+    )
+
+    peaks = comparison_utils.brightest_pixel(stars["coords"], ccd)
+
+    np.testing.assert_array_equal(peaks, [40000.0, 100.0, np.nan, 30000.0, np.nan])
+
+
 def test_crossmatch_apass_to_vsx_and_targets_reports_separations(mocker):
     # crossmatch_APASS2VSX should report the on-sky separation between each
     # APASS star and its nearest match in the VSX table and in the
