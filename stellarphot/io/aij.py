@@ -413,10 +413,20 @@ def generate_aij_table(table_name, comparison_table):
     -------
 
     base_table : `astropy.table.Table`
-        Table of photometry in AIJ format.
+        Table of photometry in AIJ format. Its first column, ``Label``,
+        holds the time of each observation.
+
+    Notes
+    -----
+
+    The observation times are in a column named ``Label`` because of how
+    AstroImageJ reads a table. It takes any value that contains a colon to be
+    hours, minutes and seconds, so a time like ``2024-01-01T01:02:03`` in an
+    ordinary column makes it give up on the whole table. A first column
+    named ``Label`` is read as the name of each row and is not converted.
     """
     info_columns = {
-        "date-obs": "DATE_OBS",
+        "date-obs": "Label",
         "airmass": "AIRMASS",
         "BJD": "BJD_MOBS",
         "exposure": "EXPOSURE",
