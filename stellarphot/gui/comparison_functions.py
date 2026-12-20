@@ -27,6 +27,7 @@ from stellarphot.settings import (
     SourceLocationSettings,
 )
 from stellarphot.utils.comparison_utils import (
+    EDGE_PADDING,
     crossmatch_APASS2VSX,
     in_field,
     mag_scale,
@@ -628,7 +629,11 @@ class ComparisonViewer:
                 dimmer_dmag=self.dim_mag_limit - self.target_mag,
             )
 
-            apass_comps = in_field(apass_good_coord, self.ccd, apass, good_stars)
+            # A candidate too near an edge cannot be measured; see the
+            # Notes of set_up.
+            apass_comps = in_field(
+                apass_good_coord, self.ccd, apass, good_stars, padding=EDGE_PADDING
+            )
 
             self._generated = (
                 self.fits_file.path,

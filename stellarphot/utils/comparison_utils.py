@@ -11,6 +11,10 @@ __all__ = ["read_file", "set_up", "crossmatch_APASS2VSX", "mag_scale", "in_field
 
 DESC_STYLE = {"description_width": "initial"}
 
+# A variable or comparison star closer than this many pixels to an edge of
+# the image is left out of a source list. See the Notes of `set_up`.
+EDGE_PADDING = 100
+
 
 def read_file(radec_file):
     """
@@ -37,7 +41,7 @@ def read_file(radec_file):
     return target_table
 
 
-def set_up(ccd, magnitude_limit=None):
+def set_up(ccd, magnitude_limit=None, padding=EDGE_PADDING):
     """
     Read in sample image and find known variables in the field of view.
 
@@ -53,12 +57,26 @@ def set_up(ccd, magnitude_limit=None):
         limit used for the comparison stars so that variable stars fainter than
         that limit are not included (see issue #43).
 
+    padding : int, optional
+        Number of pixels a variable must be in from every edge of the image
+        to be included. Default is ``EDGE_PADDING``, 100 pixels.
+
     Returns
     -------
 
     vsx: `astropy.table.Table`
         Table with known variables in the field of view.
 
+    Notes
+    -----
+
+    The photometry cannot measure a star that is closer to an edge than the
+    outer radius of its sky annulus, and drops it from every image. A star
+    like that in a source list keeps its ``star_id`` but has no photometry,
+    which leaves a gap in the star numbers of everything made from the list
+    (issue #800). The default padding is the one the catalog functions use
+    when they clip to a frame. It is wider than the sky annulus of typical
+    settings, with room for the pointing to drift during a night.
     """
 
     try:
@@ -75,7 +93,7 @@ def set_up(ccd, magnitude_limit=None):
     # Restrict to just the stars in the field of view
     if len(vsx):
         good_stars = np.ones(len(vsx), dtype=bool)
-        vsx = in_field(vsx["coords"], ccd, vsx, good_stars)
+        vsx = in_field(vsx["coords"], ccd, vsx, good_stars, padding=padding)
 
     return vsx
 
@@ -213,7 +231,7 @@ def mag_scale(
     return apass_good_coord, good_stars
 
 
-def in_field(apass_good_coord, ccd, apass, good_stars):
+def in_field(apass_good_coord, ccd, apass, good_stars, padding=0):
     """
     Return APASS stars in the field of view.
 
@@ -232,6 +250,10 @@ def in_field(apass_good_coord, ccd, apass, good_stars):
     good_stars : bool array
         Boolean array indicating which stars are good.
 
+    padding : int, optional
+        Number of pixels a star must be in from every edge of the image to
+        count as in the field of view. Default is 0.
+
     Returns
     -------
 
@@ -242,7 +264,7 @@ def in_field(apass_good_coord, ccd, apass, good_stars):
     # same axis order as wcs.pixel_shape.
     ccdy, ccdx = ccd.shape
 
-    xy_in = coords_in_frame(apass_good_coord, ccd.wcs, (ccdx, ccdy))
+    xy_in = coords_in_frame(apass_good_coord, ccd.wcs, (ccdx, ccdy), padding=padding)
     nt = apass[good_stars]
     ent = nt[xy_in]
     return ent

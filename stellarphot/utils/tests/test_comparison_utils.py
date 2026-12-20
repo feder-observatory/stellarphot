@@ -86,6 +86,84 @@ def test_in_field_non_square_image():
     assert sorted(ent["id"]) == [0, 2]
 
 
+def _stars_at(ccd, xs, ys):
+    # A table of stars at the given pixel positions of the image, in the
+    # form the catalog functions return: "coords" plus "ra" and "dec".
+    coords = ccd.wcs.pixel_to_world(np.array(xs), np.array(ys))
+    return Table(
+        {
+            "id": np.arange(len(xs)),
+            "coords": coords,
+            "ra": coords.ra,
+            "dec": coords.dec,
+        }
+    )
+
+
+# Pixel positions (x, y) on the 400 by 200 image of _non_square_ccd: one star
+# in the middle, then one 20 pixels in from each of the four edges.
+_MIDDLE_AND_NEAR_EACH_EDGE = (
+    [200.0, 20.0, 380.0, 200.0, 200.0],
+    [100.0] * 3 + [20.0, 180.0],
+)
+
+
+def test_in_field_padding_leaves_out_stars_near_the_edge():
+    # Regression test for #800. A star nearer an edge than the outer radius
+    # of the sky annulus cannot be measured, so the callers need to be able
+    # to ask for a margin.
+    ccd = _non_square_ccd()
+    stars = _stars_at(ccd, *_MIDDLE_AND_NEAR_EACH_EDGE)
+    good_stars = np.ones(len(stars), dtype=bool)
+
+    padded = comparison_utils.in_field(
+        stars["coords"], ccd, stars, good_stars, padding=30
+    )
+    assert list(padded["id"]) == [0]
+
+    # With no padding asked for, every star on the image is kept, as before.
+    unpadded = comparison_utils.in_field(stars["coords"], ccd, stars, good_stars)
+    assert sorted(unpadded["id"]) == [0, 1, 2, 3, 4]
+
+
+def test_set_up_leaves_out_variables_near_the_edge(monkeypatch):
+    # Regression test for #800. A variable star 20 pixels from an edge went
+    # into the source list and the photometry then dropped it from every
+    # image, leaving a gap in the star numbers.
+    ccd = _non_square_ccd()
+    variables = _stars_at(ccd, *_MIDDLE_AND_NEAR_EACH_EDGE)
+    variables.remove_column("coords")
+    monkeypatch.setattr(
+        comparison_utils, "vsx_vizier", lambda *_args, **_kwargs: variables.copy()
+    )
+
+    # The default margin is wider than 20 pixels...
+    assert comparison_utils.EDGE_PADDING > 20
+    # ...but narrower than half this small image, so shrink it for the test.
+    vsx = comparison_utils.set_up(ccd, padding=30)
+    assert list(vsx["id"]) == [0]
+
+    # The margin can be turned off.
+    vsx = comparison_utils.set_up(ccd, padding=0)
+    assert sorted(vsx["id"]) == [0, 1, 2, 3, 4]
+
+
+def test_set_up_default_padding_is_the_edge_padding(monkeypatch):
+    # set_up applies EDGE_PADDING when no padding is given. The image here is
+    # big enough for a star to be more than EDGE_PADDING from every edge.
+    ccd = _non_square_ccd(shape=(600, 800))
+    margin = comparison_utils.EDGE_PADDING
+    variables = _stars_at(ccd, [400.0, margin - 10.0], [300.0, 300.0])
+    variables.remove_column("coords")
+    monkeypatch.setattr(
+        comparison_utils, "vsx_vizier", lambda *_args, **_kwargs: variables.copy()
+    )
+
+    vsx = comparison_utils.set_up(ccd)
+
+    assert list(vsx["id"]) == [0]
+
+
 def test_crossmatch_apass_to_vsx_and_targets_reports_separations(mocker):
     # crossmatch_APASS2VSX should report the on-sky separation between each
     # APASS star and its nearest match in the VSX table and in the
