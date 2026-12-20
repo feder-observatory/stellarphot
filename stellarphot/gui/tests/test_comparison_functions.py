@@ -854,17 +854,18 @@ def test_spinner_cleared_and_error_shown_when_catalog_load_fails(tmp_path, monke
     assert "<b>no</b>" not in error_widgets[0].value
 
 
-@pytest.fixture
-def image_with_fake_catalogs(tmp_path, mocker):
+def _fake_catalogs(
+    tmp_path, mocker, xs=(1000.0, 1200.0, 1400.0), mags=(9.0, 12.0, 14.0)
+):
     # The path of the EY UMa image, with the catalog queries replaced by
-    # mocks that return no variables and three comparison candidates, of SR
-    # magnitude 9, 12 and 14.
+    # mocks that return no variables and one comparison candidate at each
+    # pixel position in xs (all at y = 1000), with the SR magnitudes in mags.
     path, ccd = _write_ey_uma_file(tmp_path)
     candidates = Table(
         {
-            "coords": ccd.wcs.pixel_to_world([1000.0, 1200.0, 1400.0], [1000.0] * 3),
-            "mag": [9.0, 12.0, 14.0],
-            "passband": ["SR"] * 3,
+            "coords": ccd.wcs.pixel_to_world(list(xs), [1000.0] * len(xs)),
+            "mag": list(mags),
+            "passband": ["SR"] * len(xs),
         }
     )
     mocker.patch.object(cf, "set_up", return_value=[])
@@ -877,6 +878,34 @@ def image_with_fake_catalogs(tmp_path, mocker):
         cf.SkyCoord, "from_name", side_effect=NameResolveError("no such object")
     )
     return path
+
+
+@pytest.fixture
+def image_with_fake_catalogs(tmp_path, mocker):
+    # The image with three comparison candidates, of SR magnitude 9, 12
+    # and 14, all well away from the edges.
+    return _fake_catalogs(tmp_path, mocker)
+
+
+def test_comparison_candidates_near_the_edge_are_left_out(tmp_path, mocker):
+    # Regression test for #800. A candidate nearer an edge than the outer
+    # radius of the sky annulus is dropped by the photometry from every
+    # image, so it should not be offered as a comparison star.
+    image_width = CCD_SHAPE[1]
+    path = _fake_catalogs(
+        tmp_path,
+        mocker,
+        xs=(20.0, 1200.0, image_width - 20.0),
+        mags=(12.0, 12.0, 12.0),
+    )
+    comparison_widget = _viewer_in_mode("generate")
+    _choose_image(comparison_widget, path)
+
+    stars = comparison_widget.generate_table()
+    comparisons = stars[stars["marker name"] == "APASS comparison"]
+
+    assert len(comparisons) == 1
+    assert comparisons["x"][0] == pytest.approx(1200.0, abs=0.5)
 
 
 @pytest.fixture
