@@ -742,7 +742,7 @@ class ComparisonViewer:
             The rows of the candidates that were left out.
 
         message : str
-            Which candidates were left out, and why. Empty if none were.
+            How many candidates were left out. Empty if none were.
 
         Notes
         -----
@@ -765,25 +765,9 @@ class ComparisonViewer:
         if not left_out.any():
             return candidates, (), ""
 
-        x, y = self.ccd.wcs.world_to_pixel(candidates["coords"][left_out])
-        listed = "; ".join(
-            f"x {xi:.0f}, y {yi:.0f}: "
-            + ("no value" if np.isnan(peak) else f"{peak:.0f}")
-            for xi, yi, peak in zip(x, y, peaks[left_out], strict=True)
-        )
-        if left_out.sum() == 1:
-            what = "1 comparison candidate was left out because it is"
-        else:
-            what = (
-                f"{left_out.sum()} comparison candidates were left out because "
-                "they are"
-            )
         message = (
-            f"{what} saturated, or close to it, on this image. A candidate is "
-            f"left out if its brightest pixel is above {limit:.0f}, which is "
-            f"{SATURATION_FRACTION:.0%} of the largest usable value of the "
-            "camera in this folder's settings, or if a pixel near it has no "
-            f"value. Left out: {listed}"
+            "Saturated or nearly saturated comparison stars omitted: "
+            f"{left_out.sum()}"
         )
         return candidates[~left_out], tuple(np.flatnonzero(left_out)), message
 

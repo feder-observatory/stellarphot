@@ -941,6 +941,11 @@ def _comparison_xs(comparison_widget):
     return sorted(round(x) for x in comparisons["x"])
 
 
+def _omitted_message(number):
+    # The message shown when number comparison candidates are left out.
+    return f"<p>Saturated or nearly saturated comparison stars omitted: {number}</p>"
+
+
 # Candidates at x = 1000, 1200 and 1400 whose brightest pixels are 49000 adu
 # (close to the test camera's 50000), 30000 and 60000 (above it). The bright
 # pixel of the last one is 4 pixels from the catalog position.
@@ -964,16 +969,9 @@ def test_candidates_saturated_or_close_to_it_are_left_out(
 
     assert _comparison_xs(comparison_widget) == [1200]
 
-    # A message says how many were left out, and why.
-    messages = _legend_messages(comparison_widget)
-    assert len(messages) == 1
-    assert "2 comparison candidates were left out because they are" in messages[0]
-    assert "saturat" in messages[0]
-    # The limit is 80% of the camera's 50000 adu.
-    assert "40000" in messages[0]
-    # Each one left out is listed with its brightest pixel.
-    assert "x 1000, y 1000: 49000" in messages[0]
-    assert "x 1400, y 1000: 60000" in messages[0]
+    # A message says how many were left out. The limit is 80% of the
+    # camera's 50000 adu, so the candidate at 49000 is one of them.
+    assert _legend_messages(comparison_widget) == [_omitted_message(2)]
 
 
 def test_candidate_near_a_pixel_with_no_value_is_left_out(tmp_path, mocker):
@@ -985,12 +983,7 @@ def test_candidate_near_a_pixel_with_no_value_is_left_out(tmp_path, mocker):
     _choose_image(comparison_widget, path)
 
     assert _comparison_xs(comparison_widget) == [1000, 1400]
-
-    # Only one is left out, so the message is about one.
-    messages = _legend_messages(comparison_widget)
-    assert len(messages) == 1
-    assert "1 comparison candidate was left out because it is" in messages[0]
-    assert "x 1200, y 1000: no value" in messages[0]
+    assert _legend_messages(comparison_widget) == [_omitted_message(1)]
 
 
 def test_candidates_are_not_checked_with_settings_from_a_newer_stellarphot(
@@ -1030,7 +1023,7 @@ def test_recheck_saturation_uses_a_camera_saved_after_the_stars_were_found(
     comparison_widget.recheck_saturation()
 
     assert _comparison_xs(comparison_widget) == [1200]
-    assert len(_legend_messages(comparison_widget)) == 1
+    assert _legend_messages(comparison_widget) == [_omitted_message(2)]
     # The stars on screen are no longer the ones in the file.
     assert save_bar.unsaved_changes
     # The catalogs are not asked again.
