@@ -1590,10 +1590,10 @@ class ComparisonViewer:
             # order is not changed.
             comp_table["sort"][tess_mark] = np.arange(tess_mark.sum())
 
-        # Targets are 0 to n_targets - 1; VSX stars next, then comparisons.
+        # Targets are 0 to n_targets - 1; comparisons next, then VSX stars.
         n_targets = tess_mark.sum()
-        comp_table["sort"][apass_mark] = n_targets + 1
-        comp_table["sort"][vsx_mark] = n_targets
+        comp_table["sort"][apass_mark] = n_targets
+        comp_table["sort"][vsx_mark] = n_targets + 1
 
         # Sort the table
         comp_table.sort(["sort", "separation"])
