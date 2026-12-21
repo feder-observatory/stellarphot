@@ -344,13 +344,31 @@ def test_seeing_profile_click_puts_one_image_in_each_graph(tmp_path, profile_sta
     # Each of the three graph panels should hold exactly one PNG image after
     # a click, and a second click should replace it, not add another.
     profile_widget = make_profile_widget(tmp_path)
+    load_test_image(profile_widget, tmp_path, profile_stars)
+
+    for star in (0, 1):
+        click(
+            profile_widget,
+            profile_stars["x_mean"][star],
+            profile_stars["y_mean"][star],
+        )
+        for output in graph_outputs(profile_widget):
+            assert len(output.outputs) == 1
+            png = base64.b64decode(output.outputs[0]["data"]["image/png"])
+            assert png.startswith(b"\x89PNG")
+
+
+def test_seeing_profile_click_without_camera_shows_message(tmp_path, profile_stars):
+    # The net counts and SNR graphs need a camera. With none chosen, a click
+    # should say so and leave the graph panels empty, not raise part way
+    # through drawing.
+    profile_widget = spf.SeeingProfileWidget(_testing_path=tmp_path)
     click_first_star(profile_widget, tmp_path, profile_stars)
-    click(profile_widget, profile_stars["x_mean"][1], profile_stars["y_mean"][1])
 
     for output in graph_outputs(profile_widget):
-        assert len(output.outputs) == 1
-        png = base64.b64decode(output.outputs[0]["data"]["image/png"])
-        assert png.startswith(b"\x89PNG")
+        assert output.outputs == ()
+    assert len(profile_widget.error_console.outputs) == 1
+    assert "camera" in profile_widget.error_console.outputs[0]["data"]["text/plain"]
 
 
 def test_seeing_profile_graphs_not_known_to_pyplot(tmp_path, profile_stars):

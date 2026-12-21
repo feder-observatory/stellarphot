@@ -8,6 +8,7 @@ from astropy.table import Table
 from astrowidgets.bqplot import ImageWidget
 from IPython.core.pylabtools import print_figure
 from matplotlib.figure import Figure
+from pydantic import ValidationError
 
 from stellarphot.gui.custom_widgets import ChooseOrMakeNew
 from stellarphot.gui.fits_opener import FitsOpener
@@ -497,7 +498,7 @@ class SeeingProfileWidget:
                 raise e  # pragma: no cover
         else:
             # Success, clear any previous error messages
-            self.error_console.clear_output()
+            self.error_console.outputs = ()
 
         try:  # Remove previous marker
             self.iw.remove_catalog(catalog_label=self._aperture_name)
@@ -578,8 +579,11 @@ class SeeingProfileWidget:
         ``Output`` widget's contents. In Jupyter the inline backend shows and
         closes every pyplot figure after each message the kernel handles. With
         ipykernel 7.4.0 that can happen on another thread while these graphs
-        are being drawn, which left a graph blank and put a copy of it in the
-        log console (#805).
+        are being drawn, which left a graph blank (#805).
+
+        The camera is read before anything is drawn. If no valid camera is
+        chosen the graphs are emptied and a message is shown, so that graphs
+        for an earlier star are not left on screen.
         """
         # DISPLAY THE SCALED PROFILE
         fig_size = (10, 5)
@@ -587,6 +591,24 @@ class SeeingProfileWidget:
         # Stop if the update is happening before a radial profile has been generated
         # (e.g. the user changes the aperture settings before loading an image).
         if self.rad_prof is None:
+            return
+
+        try:
+            camera = self.camera
+        except ValidationError:
+            for output in (
+                self.seeing_profile_plot,
+                self.curve_growth_plot,
+                self.snr_plot,
+            ):
+                output.outputs = ()
+            self.error_console.outputs = ()
+            self.error_console.append_display_data(
+                ipw.HTML(
+                    "<strong>The graphs need a camera. Choose or save a "
+                    "camera, then click the star again.</strong>"
+                )
+            )
             return
 
         rad_prof = self.rad_prof
@@ -610,17 +632,15 @@ class SeeingProfileWidget:
         # CALCULATE AND DISPLAY NET COUNTS INSIDE RADIUS
         cog = rad_prof.curve_of_growth
         fig = Figure(figsize=fig_size)
-        _plot_against_radius(fig, cog.radius, cog.profile, aperture_radius)
-        ax = fig.axes[0]
+        ax = _plot_against_radius(fig, cog.radius, cog.profile, aperture_radius)
         ax.set_title("Net counts in aperture")
-        ax.set_ylabel(f"Net counts ({self.camera.data_unit})")
+        ax.set_ylabel(f"Net counts ({camera.data_unit})")
         _show_figure(fig, self.curve_growth_plot)
 
         # CALCULATE And DISPLAY SNR AS A FUNCTION OF RADIUS
-        snr = rad_prof.snr(self.camera, self.exposure)
+        snr = rad_prof.snr(camera, self.exposure)
         fig = Figure(figsize=fig_size)
-        _plot_against_radius(fig, cog.radius, snr, aperture_radius)
-        ax = fig.axes[0]
+        ax = _plot_against_radius(fig, cog.radius, snr, aperture_radius)
         ax.set_title(
             f"Signal to noise ratio max {snr.max():.1f} at radius {snr.argmax() + 1}"
         )
@@ -642,6 +662,11 @@ def _plot_against_radius(fig, radius, values, aperture_radius):
         The quantity at each radius.
     aperture_radius : float
         Radius of the photometry aperture, in pixels.
+
+    Returns
+    -------
+    `matplotlib.axes.Axes`
+        The axes the quantity was plotted on.
     """
     ax = fig.add_subplot()
     ax.plot(radius, values)
@@ -651,6 +676,7 @@ def _plot_against_radius(fig, radius, values, aperture_radius):
     ax.set_ylim(*ylim)
     ax.set_xlabel("Aperture radius (pixels)")
     ax.grid()
+    return ax
 
 
 def _show_figure(fig, output):
@@ -666,11 +692,8 @@ def _show_figure(fig, output):
 
     Notes
     -----
-    The image is made the same way the inline backend makes one and set as
-    the widget's contents directly, rather than with ``display`` inside a
-    ``with output:`` block. That works whether or not the inline backend
-    is loaded, and does not depend on which kernel thread handles the
-    widget's messages.
+    The image is set directly, not with ``display`` inside ``with output:``,
+    so it does not depend on which kernel thread handles the widget's messages.
     """
     output.outputs = (
         {

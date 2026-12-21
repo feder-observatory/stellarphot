@@ -66,12 +66,9 @@ def seeing_plot(
 
     Notes
     -----
-    Passing in a figure that pyplot does not know about, such as one made
-    with ``matplotlib.figure.Figure()``, keeps the plot out of pyplot's list
-    of open figures. In Jupyter the inline backend shows and closes every
-    figure in that list after each message the kernel handles, which can
-    happen while the plot is being drawn if the kernel handles messages on
-    more than one thread.
+    A figure made with ``matplotlib.figure.Figure()`` stays out of pyplot's
+    list of open figures, so the Jupyter inline backend will not show or
+    close it while it is being drawn.
     """
     if photometry_settings is None:
         radius = 4 * HWHM
@@ -93,7 +90,7 @@ def seeing_plot(
     outer_annulus = photometry_settings.outer_annulus
 
     fig = plt.figure(figsize=figsize) if figure is None else figure
-    ax = fig.add_subplot()
+    ax = fig.gca()
     ax.grid(True)
 
     # plot the raw radius and raw counts
