@@ -1,3 +1,5 @@
+import base64
+import io
 import logging
 import warnings
 
@@ -6,7 +8,6 @@ import numpy as np
 from astropy.io import fits
 from astropy.table import Table
 from astrowidgets.bqplot import ImageWidget
-from IPython.core.pylabtools import print_figure
 from matplotlib.figure import Figure
 from pydantic import ValidationError
 
@@ -687,12 +688,17 @@ def _show_figure(fig, output):
     -----
     The image is set directly, not with ``display`` inside ``with output:``,
     so it does not depend on which kernel thread handles the widget's messages.
+
+    ``bbox_inches="tight"`` trims the margins the way the Jupyter inline
+    backend does, so the graphs look as they did when pyplot drew them.
     """
+    png = io.BytesIO()
+    fig.savefig(png, format="png", bbox_inches="tight")
     output.outputs = (
         {
             "output_type": "display_data",
             "data": {
-                "image/png": print_figure(fig, "png", base64=True),
+                "image/png": base64.b64encode(png.getvalue()).decode("ascii"),
                 "text/plain": repr(fig),
             },
             "metadata": {},
