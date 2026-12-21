@@ -15,6 +15,7 @@ def seeing_plot(
     file_name="",
     photometry_settings=None,
     figsize=(20, 10),
+    figure=None,
 ):
     """
     Show a seeing plot for data from an image with radius on the x axis and
@@ -51,13 +52,26 @@ def seeing_plot(
         the FWHM estimate set to 2 * HWHM.
 
     figsize : tuple of int, optional
-        Size of figure.
+        Size of figure. Ignored if ``figure`` is given.
+
+    figure : `matplotlib.figure.Figure`, optional
+        Figure to draw the plot on. If not given, a new figure is made with
+        `matplotlib.pyplot.figure`.
 
     Returns
     -------
 
-    `matplotlib.pyplot.figure`
+    `matplotlib.figure.Figure`
         The figure object containing the seeing plot.
+
+    Notes
+    -----
+    Passing in a figure that pyplot does not know about, such as one made
+    with ``matplotlib.figure.Figure()``, keeps the plot out of pyplot's list
+    of open figures. In Jupyter the inline backend shows and closes every
+    figure in that list after each message the kernel handles, which can
+    happen while the plot is being drawn if the kernel handles messages on
+    more than one thread.
     """
     if photometry_settings is None:
         radius = 4 * HWHM
@@ -78,11 +92,12 @@ def seeing_plot(
     inner_annulus = photometry_settings.inner_annulus
     outer_annulus = photometry_settings.outer_annulus
 
-    fig = plt.figure(figsize=figsize)
-    plt.grid(True)
+    fig = plt.figure(figsize=figsize) if figure is None else figure
+    ax = fig.add_subplot()
+    ax.grid(True)
 
     # plot the raw radius and raw counts
-    plt.plot(
+    ax.plot(
         raw_radius,
         raw_counts,
         linestyle="none",
@@ -92,11 +107,11 @@ def seeing_plot(
     )
 
     # plot the binned radius and binned counts
-    plt.plot(binned_radius, binned_counts, color="magenta", linewidth="1.0")
+    ax.plot(binned_radius, binned_counts, color="magenta", linewidth="1.0")
 
     # draw vertical line at HWHM and label it
-    plt.vlines(HWHM, -0.2, 1.2, linestyle=(0, (5, 10)), color="#00cc00")
-    plt.annotate(
+    ax.vlines(HWHM, -0.2, 1.2, linestyle=(0, (5, 10)), color="#00cc00")
+    ax.annotate(
         f"HWHM {HWHM:2.1f}",
         (HWHM, -0.25),
         color="#00cc00",
@@ -104,21 +119,21 @@ def seeing_plot(
     )
 
     # label axis
-    plt.xlabel("Radius (pixels)")
-    plt.ylabel("ADU")
+    ax.set_xlabel("Radius (pixels)")
+    ax.set_ylabel("ADU")
 
     # draw vertical line at the radius and label it
-    plt.vlines(radius, -0.2, binned_counts[0], color="red")
-    plt.annotate(
+    ax.vlines(radius, -0.2, binned_counts[0], color="red")
+    ax.annotate(
         f"Radius {radius:2.1f}",
         (radius, -0.25),
         color="red",
         horizontalalignment="center",
     )
-    plt.hlines(binned_counts[0], binned_counts[0], radius, color="red")
+    ax.hlines(binned_counts[0], binned_counts[0], radius, color="red")
 
     # label the source
-    plt.annotate(
+    ax.annotate(
         "SOURCE",
         (radius, binned_counts[0] + 0.02),
         color="red",
@@ -126,17 +141,17 @@ def seeing_plot(
     )
 
     # draw vertical lines at the background and label it
-    plt.vlines(inner_annulus, -0.2, binned_counts[0], color="red")
-    plt.vlines(outer_annulus, -0.2, binned_counts[0], color="red")
-    plt.hlines(binned_counts[0], inner_annulus, outer_annulus, color="red")
-    plt.annotate("BACKGROUND", (inner_annulus, binned_counts[0] + 0.02), color="red")
-    plt.annotate(
+    ax.vlines(inner_annulus, -0.2, binned_counts[0], color="red")
+    ax.vlines(outer_annulus, -0.2, binned_counts[0], color="red")
+    ax.hlines(binned_counts[0], inner_annulus, outer_annulus, color="red")
+    ax.annotate("BACKGROUND", (inner_annulus, binned_counts[0] + 0.02), color="red")
+    ax.annotate(
         f"Back> {inner_annulus:2.1f}",
         (inner_annulus, -0.25),
         color="red",
         horizontalalignment="center",
     )
-    plt.annotate(
+    ax.annotate(
         f"<Back {outer_annulus:2.1f}",
         (outer_annulus, -0.25),
         color="red",
@@ -145,10 +160,10 @@ def seeing_plot(
 
     # title the plot
     title_string = [f"{plot_title}", f"FWHM:{HWHM*2:.1f} pixels"]
-    plt.title("\n".join(title_string))
+    ax.set_title("\n".join(title_string))
 
     # save plot as png
     if file_name:
         safe_name = file_name.replace(" ", "-")
-        plt.savefig(f"{safe_name + '-seeing-profile'}.png")
+        fig.savefig(f"{safe_name + '-seeing-profile'}.png")
     return fig

@@ -2,11 +2,12 @@ import logging
 import warnings
 
 import ipywidgets as ipw
-import matplotlib.pyplot as plt
 import numpy as np
 from astropy.io import fits
 from astropy.table import Table
 from astrowidgets.bqplot import ImageWidget
+from IPython.core.pylabtools import print_figure
+from matplotlib.figure import Figure
 
 from stellarphot.gui.custom_widgets import ChooseOrMakeNew
 from stellarphot.gui.fits_opener import FitsOpener
@@ -216,6 +217,8 @@ class SeeingProfileWidget:
 
         # This is eventually used to store the radial profile
         self.rad_prof = None
+        # True while a star click is being handled; see _handle_star_click
+        self._handling_star_click = False
         # Fill these in later with name of object from FITS file
         self.object_name = ""
         self.exposure = 0
@@ -358,7 +361,10 @@ class SeeingProfileWidget:
 
     def _set_observers(self):
         def aperture_obs(change):
-            self._update_plots()
+            # A star click redraws the graphs itself once it is done, so
+            # skip the redraw here while one is being handled.
+            if not self._handling_star_click:
+                self._update_plots()
             ape = PhotometryApertures(**change["new"])
             self.aperture_settings.description = (
                 f"Aperture radius: {ape.radius_pixels(ape.fwhm_estimate):.2f} pix, "
@@ -542,8 +548,13 @@ class SeeingProfileWidget:
         self.aperture_settings.is_valid.value = True
 
         # Update the value last so that the unsaved state is properly set when
-        # the value is updated.
-        self._update_ap_settings(ap_settings.model_dump())
+        # the value is updated. The graphs are drawn once, below, instead of
+        # also by the aperture settings observer.
+        self._handling_star_click = True
+        try:
+            self._update_ap_settings(ap_settings.model_dump())
+        finally:
+            self._handling_star_click = False
 
         # The first click lifts the block on saving. Enable the button
         # directly: if a field was edited before the click, unsaved_changes
@@ -556,6 +567,20 @@ class SeeingProfileWidget:
         self._update_plots()
 
     def _update_plots(self):
+        """
+        Draw the seeing profile, net counts and SNR graphs for the last star
+        clicked, each into its own ``Output`` widget.
+
+        Notes
+        -----
+        Each graph is drawn on a `matplotlib.figure.Figure` that pyplot does
+        not know about and is shown as a PNG image set directly as the
+        ``Output`` widget's contents. In Jupyter the inline backend shows and
+        closes every pyplot figure after each message the kernel handles. With
+        ipykernel 7.4.0 that can happen on another thread while these graphs
+        are being drawn, which left a graph blank and put a copy of it in the
+        log console (#805).
+        """
         # DISPLAY THE SCALED PROFILE
         fig_size = (10, 5)
 
@@ -565,65 +590,95 @@ class SeeingProfileWidget:
             return
 
         rad_prof = self.rad_prof
-        self.seeing_profile_plot.clear_output(wait=True)
         ap_settings = PhotometryApertures(**self.aperture_settings.value)
-        with self.seeing_profile_plot:
-            r_exact, individual_counts = rad_prof.pixel_values_in_profile
-            scaled_exact_counts = (
-                individual_counts / rad_prof.radial_profile.profile.max()
-            )
-            self._seeing_plot_fig = seeing_plot(
-                r_exact,
-                scaled_exact_counts,
-                rad_prof.radial_profile.radius,
-                rad_prof.normalized_profile,
-                rad_prof.HWHM,
-                self.object_name,
-                photometry_settings=ap_settings,
-                figsize=fig_size,
-            )
-            plt.show()
+        aperture_radius = ap_settings.radius_pixels(rad_prof.FWHM)
+
+        r_exact, individual_counts = rad_prof.pixel_values_in_profile
+        scaled_exact_counts = individual_counts / rad_prof.radial_profile.profile.max()
+        self._seeing_plot_fig = seeing_plot(
+            r_exact,
+            scaled_exact_counts,
+            rad_prof.radial_profile.radius,
+            rad_prof.normalized_profile,
+            rad_prof.HWHM,
+            self.object_name,
+            photometry_settings=ap_settings,
+            figure=Figure(figsize=fig_size),
+        )
+        _show_figure(self._seeing_plot_fig, self.seeing_profile_plot)
 
         # CALCULATE AND DISPLAY NET COUNTS INSIDE RADIUS
-        self.curve_growth_plot.clear_output(wait=True)
-        with self.curve_growth_plot:
-            cog = rad_prof.curve_of_growth
-
-            plt.figure(figsize=fig_size)
-            plt.plot(cog.radius, cog.profile)
-            plt.xlim(0, 40)
-            ylim = plt.ylim()
-            plt.vlines(
-                ap_settings.radius_pixels(rad_prof.FWHM), *plt.ylim(), colors=["red"]
-            )
-            plt.ylim(*ylim)
-            plt.grid()
-
-            plt.title("Net counts in aperture")
-
-            plt.xlabel("Aperture radius (pixels)")
-            plt.ylabel(f"Net counts ({self.camera.data_unit})")
-            plt.show()
+        cog = rad_prof.curve_of_growth
+        fig = Figure(figsize=fig_size)
+        _plot_against_radius(fig, cog.radius, cog.profile, aperture_radius)
+        ax = fig.axes[0]
+        ax.set_title("Net counts in aperture")
+        ax.set_ylabel(f"Net counts ({self.camera.data_unit})")
+        _show_figure(fig, self.curve_growth_plot)
 
         # CALCULATE And DISPLAY SNR AS A FUNCTION OF RADIUS
-        self.snr_plot.clear_output(wait=True)
-        with self.snr_plot:
-            plt.figure(figsize=fig_size)
-            snr = rad_prof.snr(self.camera, self.exposure)
+        snr = rad_prof.snr(self.camera, self.exposure)
+        fig = Figure(figsize=fig_size)
+        _plot_against_radius(fig, cog.radius, snr, aperture_radius)
+        ax = fig.axes[0]
+        ax.set_title(
+            f"Signal to noise ratio max {snr.max():.1f} at radius {snr.argmax() + 1}"
+        )
+        ax.set_ylabel("SNR")
+        _show_figure(fig, self.snr_plot)
 
-            plt.plot(rad_prof.curve_of_growth.radius, snr)
 
-            plt.title(
-                f"Signal to noise ratio max {snr.max():.1f} "
-                f"at radius {snr.argmax() + 1}"
-            )
-            plt.xlim(0, 40)
-            ylim = plt.ylim()
-            plt.vlines(
-                ap_settings.radius_pixels(rad_prof.FWHM), *plt.ylim(), colors=["red"]
-            )
-            plt.ylim(*ylim)
-            plt.xlabel("Aperture radius (pixels)")
-            plt.ylabel("SNR")
-            plt.grid()
-            plt.show()
+def _plot_against_radius(fig, radius, values, aperture_radius):
+    """
+    Plot a quantity against aperture radius, with a red line at the aperture.
+
+    Parameters
+    ----------
+    fig : `matplotlib.figure.Figure`
+        Figure to draw on; one set of axes is added to it.
+    radius : array
+        Aperture radii, in pixels.
+    values : array
+        The quantity at each radius.
+    aperture_radius : float
+        Radius of the photometry aperture, in pixels.
+    """
+    ax = fig.add_subplot()
+    ax.plot(radius, values)
+    ax.set_xlim(0, 40)
+    ylim = ax.get_ylim()
+    ax.vlines(aperture_radius, *ylim, colors=["red"])
+    ax.set_ylim(*ylim)
+    ax.set_xlabel("Aperture radius (pixels)")
+    ax.grid()
+
+
+def _show_figure(fig, output):
+    """
+    Replace the contents of an ``Output`` widget with a PNG image of a figure.
+
+    Parameters
+    ----------
+    fig : `matplotlib.figure.Figure`
+        The figure to show.
+    output : `ipywidgets.Output`
+        The widget to show it in.
+
+    Notes
+    -----
+    The image is made the same way the inline backend makes one and set as
+    the widget's contents directly, rather than with ``display`` inside a
+    ``with output:`` block. That works whether or not the inline backend
+    is loaded, and does not depend on which kernel thread handles the
+    widget's messages.
+    """
+    output.outputs = (
+        {
+            "output_type": "display_data",
+            "data": {
+                "image/png": print_figure(fig, "png", base64=True),
+                "text/plain": repr(fig),
+            },
+            "metadata": {},
+        },
+    )
