@@ -403,8 +403,7 @@ Bug Fixes
 + The seeing profile's graphs are no longer pyplot figures, so with ipykernel
   7.4.0 the first star click no longer leaves the SNR graph blank, and a click
   draws them once, not twice. ``seeing_plot()`` takes a new ``figure`` argument.
-  The ``gui`` extra requires ``ipykernel <7.4`` until ipython/ipykernel#1564 is
-  fixed. [#808]
+  [#808]
 
 2.1.2 (2026-07-19)
 -------------------

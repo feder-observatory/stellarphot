@@ -65,8 +65,6 @@ gui = [
                                # bqplot 0.13 (JS 0.6.x)
     "ipyautoui >=0.7.19",
     "ipyfilechooser",
-    "ipykernel <7.4",  # 7.4.0 blanked a seeing profile graph (#805,
-                       # ipython/ipykernel#1564); remove once fixed upstream
     "ipywidgets",
     "jupyter-app-launcher >=0.3.0",
     "papermill",
