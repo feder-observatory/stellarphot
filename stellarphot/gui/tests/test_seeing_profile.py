@@ -360,15 +360,16 @@ def test_seeing_profile_click_puts_one_image_in_each_graph(tmp_path, profile_sta
 
 def test_seeing_profile_click_without_camera_shows_message(tmp_path, profile_stars):
     # The net counts and SNR graphs need a camera. With none chosen, a click
-    # should say so and leave the graph panels empty, not raise part way
-    # through drawing.
+    # should still draw the seeing profile and put a message in the other
+    # two panels, not raise part way through drawing.
     profile_widget = spf.SeeingProfileWidget(_testing_path=tmp_path)
     click_first_star(profile_widget, tmp_path, profile_stars)
 
-    for output in graph_outputs(profile_widget):
-        assert output.outputs == ()
-    assert len(profile_widget.error_console.outputs) == 1
-    assert "camera" in profile_widget.error_console.outputs[0]["data"]["text/plain"]
+    profile, *need_camera = graph_outputs(profile_widget)
+    assert "image/png" in profile.outputs[0]["data"]
+    for output in need_camera:
+        assert len(output.outputs) == 1
+        assert "camera" in output.outputs[0]["text"]
 
 
 def test_seeing_profile_graphs_not_known_to_pyplot(tmp_path, profile_stars):

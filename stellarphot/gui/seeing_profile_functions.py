@@ -581,9 +581,9 @@ class SeeingProfileWidget:
         ipykernel 7.4.0 that can happen on another thread while these graphs
         are being drawn, which left a graph blank (#805).
 
-        The camera is read before anything is drawn. If no valid camera is
-        chosen the graphs are emptied and a message is shown, so that graphs
-        for an earlier star are not left on screen.
+        The net counts and SNR graphs need the camera. If no valid camera is
+        chosen, a message replaces them, so that graphs for an earlier star
+        are not left on screen.
         """
         # DISPLAY THE SCALED PROFILE
         fig_size = (10, 5)
@@ -591,24 +591,6 @@ class SeeingProfileWidget:
         # Stop if the update is happening before a radial profile has been generated
         # (e.g. the user changes the aperture settings before loading an image).
         if self.rad_prof is None:
-            return
-
-        try:
-            camera = self.camera
-        except ValidationError:
-            for output in (
-                self.seeing_profile_plot,
-                self.curve_growth_plot,
-                self.snr_plot,
-            ):
-                output.outputs = ()
-            self.error_console.outputs = ()
-            self.error_console.append_display_data(
-                ipw.HTML(
-                    "<strong>The graphs need a camera. Choose or save a "
-                    "camera, then click the star again.</strong>"
-                )
-            )
             return
 
         rad_prof = self.rad_prof
@@ -628,6 +610,17 @@ class SeeingProfileWidget:
             figure=Figure(figsize=fig_size),
         )
         _show_figure(self._seeing_plot_fig, self.seeing_profile_plot)
+
+        try:
+            camera = self.camera
+        except ValidationError:
+            for output in (self.curve_growth_plot, self.snr_plot):
+                output.outputs = ()
+                output.append_stdout(
+                    "This graph needs a camera. Choose or save a camera, "
+                    "then click the star again."
+                )
+            return
 
         # CALCULATE AND DISPLAY NET COUNTS INSIDE RADIUS
         cog = rad_prof.curve_of_growth
