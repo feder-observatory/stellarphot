@@ -456,7 +456,7 @@ def test_tess_field_view_shows_labels(labels_on_before):
 
     assert button.value
     assert button.description == button.descriptions[True]
-    assert _label_texts(comparison_widget) == ["C4", "T1", "T2", "V3"]
+    assert _label_texts(comparison_widget) == ["C3", "T1", "T2", "V4"]
 
 
 def test_tess_field_view_shows_labels_removed_behind_the_button():
@@ -468,7 +468,7 @@ def test_tess_field_view_shows_labels_removed_behind_the_button():
 
     comparison_widget.tess_field_view()
 
-    assert _label_texts(comparison_widget) == ["C4", "T1", "T2", "V3"]
+    assert _label_texts(comparison_widget) == ["C3", "T1", "T2", "V4"]
 
 
 @pytest.mark.parametrize("view", ["tess_field_view", "tess_field_zoom_view"])
@@ -546,9 +546,9 @@ def test_target_coord_is_image_center_without_list_or_resolvable_name(monkeypatc
 
 
 @pytest.mark.parametrize("n_targets", [0, 2])
-def test_generate_table_groups_targets_then_vsx_then_comparisons(n_targets):
-    # The source list should have the imported targets first, then the VSX
-    # stars, then the comparison stars, with or without imported targets.
+def test_generate_table_groups_targets_then_comparisons_then_vsx(n_targets):
+    # The source list should have the imported targets first, then the
+    # comparison stars, then the VSX stars, with or without imported targets.
     comparison_widget, ccd = _viewer_with_target()
 
     # Each group has a star nearer the target coordinate than a star of the
@@ -564,7 +564,7 @@ def test_generate_table_groups_targets_then_vsx_then_comparisons(n_targets):
     table = comparison_widget.generate_table()
 
     expected_groups = (
-        ["TESS Targets"] * n_targets + ["VSX"] * 2 + ["APASS comparison"] * 2
+        ["TESS Targets"] * n_targets + ["APASS comparison"] * 2 + ["VSX"] * 2
     )
     assert list(table["marker name"]) == expected_groups
 
@@ -616,8 +616,8 @@ def test_generate_table_has_one_row_for_a_target_also_in_a_catalog():
     assert list(table["marker name"]) == [
         "TESS Targets",
         "TESS Targets",
-        "VSX",
         "APASS comparison",
+        "VSX",
     ]
     assert list(table["star_id"]) == [1, 2, 3, 4]
 
@@ -630,7 +630,7 @@ def test_variables_gives_a_target_that_is_a_variable_the_target_star_id():
     variables = comparison_widget.variables
 
     star_ids = dict(zip(variables["Name"], variables["star_id"], strict=True))
-    assert star_ids == {"first target": 1, "second target": 2, "neighbor": 3}
+    assert star_ids == {"first target": 1, "second target": 2, "neighbor": 4}
 
 
 def _viewer_with_variables_near_target(arcsec_from_target):
@@ -667,7 +667,7 @@ def test_variable_that_is_a_target_gets_target_star_id_not_a_nearer_variables():
 
     # The rows are in star_id order, whatever order the variables were in.
     assert list(variables["Name"]) == [1.9, 2.1]
-    assert list(variables["star_id"]) == [1, 2]
+    assert list(variables["star_id"]) == [1, 3]
 
 
 def test_clicking_a_target_excludes_the_variable_that_is_the_target():
@@ -680,7 +680,7 @@ def test_clicking_a_target_excludes_the_variable_that_is_the_target():
     cf.wrap(iw, ipw.HTML())(iw._astro_im.interaction, click, [])
 
     table = comparison_widget.generate_table()
-    assert list(table["marker name"]) == ["VSX", "APASS comparison"]
+    assert list(table["marker name"]) == ["APASS comparison", "VSX"]
     assert list(comparison_widget.variables["Name"]) == [3]
 
 
