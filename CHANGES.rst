@@ -404,6 +404,9 @@ Bug Fixes
   7.4.0 the first star click no longer leaves the SNR graph blank, and a click
   draws them once, not twice. ``seeing_plot()`` takes a new ``figure`` argument.
   [#808]
++ The transit plot's legend now puts brackets only around the model parameters
+  that were held fixed in the fit; before, a/R* and the depth were never
+  bracketed and Tc always was. The inclination is added to the legend. [#809]
 
 2.1.2 (2026-07-19)
 -------------------
