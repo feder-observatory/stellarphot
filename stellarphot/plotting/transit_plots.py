@@ -176,6 +176,42 @@ def scale_and_shift(data_set, scale, shift, pos=True):
     return data_set
 
 
+def _model_legend_label(params):
+    """
+    Legend entry for the transit model line.
+
+    Parameters
+    ----------
+    params : `lmfit.Parameters`
+        The parameters of the transit model.
+
+    Returns
+    -------
+    str
+        The model's parameter values, each in square brackets if it was
+        held fixed.
+
+    Notes
+    -----
+    Brackets around a held parameter are the AstroImageJ convention. They are
+    taken from each parameter's ``vary`` flag so that the legend cannot
+    disagree with the fit.
+    """
+    values = {
+        "period": f"P={params['period'].value:.4f}",
+        "rp": f"(Rp/R*)^2={params['rp'].value ** 2:.4f}",
+        "a": f"a/R*={params['a'].value:.4f}",
+        "inclination": f"i={params['inclination'].value:.1f}",
+        "t0": f"Tc={params['t0'].value + 2400000:.4f}",
+        "limb_u1": f"u1={params['limb_u1'].value:.1f}",
+        "limb_u2": f"u2={params['limb_u2'].value:.1f}",
+    }
+    period, depth, *rest = (
+        text if params[name].vary else f"[{text}]" for name, text in values.items()
+    )
+    return f"rel_flux_T1 Transit Model ({period}, {depth}, \n" + ", ".join(rest) + ")"
+
+
 def plot_transit_lightcurve(
     photometry,
     mod,
@@ -295,12 +331,7 @@ def plot_transit_lightcurve(
         flux_full_detrend_model - 2 * row_spacing,
         c="g",
         ms=4,
-        label=f"rel_flux_T1 Transit Model ([P={mod.params['period'].value:.4f}], "
-        f"(Rp/R*)^2={(mod.params['rp'].value) ** 2:.4f}, "
-        f"\na/R*={mod.params['a'].value:.4f}, "
-        f"[Tc={mod.params['t0'].value + 2400000:.4f}], "
-        f"[u1={mod.params['limb_u1'].value:.1f}, "
-        f"u2={mod.params['limb_u2'].value:.1f})",
+        label=_model_legend_label(mod.params),
     )
 
     plot_many_factors(photometry, shift, scale)

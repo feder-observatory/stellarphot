@@ -245,6 +245,10 @@ filterwarnings = [
     'ignore:Passing unrecognized arguments to super:DeprecationWarning',
     # pandas will require pyarrow at some point, which is good to know, I guess...
     'ignore:[.\n]*Pyarrow will become a required dependency of pandas[.\n]*:DeprecationWarning',
+    # photutils 3.2 deprecates make_model_image and make_noise_image, which
+    # the tests use to make fake images; their replacements are not in
+    # photutils 3.1. Remove with #810.
+    'ignore:The .make_(model|noise)_image. function was deprecated in version 3.2:astropy.utils.exceptions.AstropyDeprecationWarning',
     # pytransit eagerly imports arviz, which emits this on import (seen with
     # arviz 0.23.x). It is a third-party notice, not something we can act on.
     'ignore:[.\n]*ArviZ is undergoing a major refactor[.\n]*:FutureWarning',
