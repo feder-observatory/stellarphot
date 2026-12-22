@@ -1,6 +1,8 @@
+import base64
 from copy import deepcopy
 
 import ipywidgets as ipw
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from astropy.nddata import CCDData
@@ -33,6 +35,27 @@ TEST_CAMERA_VALUES = deepcopy(TEST_CAMERA_VALUES)
 # Every test in this module runs in a temporary directory because the widgets
 # tested here save settings and source lists to the working directory.
 pytestmark = pytest.mark.usefixtures("change_to_tmp_dir")
+
+
+def make_profile_widget(tmp_path):
+    """
+    Make a seeing profile widget with the test camera.
+    """
+    return spf.SeeingProfileWidget(
+        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
+    )
+
+
+def graph_outputs(profile_widget):
+    """
+    The three ``Output`` widgets that hold the seeing profile, net counts
+    and SNR graphs.
+    """
+    return [
+        profile_widget.seeing_profile_plot,
+        profile_widget.curve_growth_plot,
+        profile_widget.snr_plot,
+    ]
 
 
 def make_click_event(x, y):
@@ -97,13 +120,9 @@ def fake_settings_dir(mocker, tmp_path):
     )
 
 
-# Clicking a star calls plt.show(), which warns on the non-interactive backend.
-@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_seeing_profile_properties(tmp_path, profile_stars):
     # Here we make a seeing profile then load an image.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
 
     # The widget starts in variable-aperture mode, with that mode's defaults,
     # and without claiming there are unsaved changes.
@@ -148,15 +167,11 @@ def test_seeing_profile_properties(tmp_path, profile_stars):
     assert profile_widget.aperture_settings.value == phot_aps
 
 
-# Clicking a star calls plt.show(), which warns on the non-interactive backend.
-@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_seeing_profile_click_fixed_aperture(tmp_path, profile_stars):
     # When the variable_aperture box is unchecked before a star click, the
     # click should keep it unchecked and set the radius to 1.5 times the FWHM
     # in pixels, with the fixed-pixel gap and annulus width.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
 
     # Uncheck the variable_aperture box, as a user would, before clicking.
     profile_widget.aperture_settings.di_widgets["variable_aperture"].value = False
@@ -177,9 +192,7 @@ def test_load_fits_logs_matched_exposure_keyword(caplog, tmp_path):
     # keywords (EXPOSURE, EXPTIME, ...). Once it finds one it should log
     # which keyword it used, so the source of the exposure time is
     # auditable. See #606.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
 
     image = make_noise_image(SHAPE, mean=10, stddev=1, seed=RANDOM_SEED)
     ccd = CCDData(image, unit="adu")
@@ -201,8 +214,6 @@ def test_load_fits_logs_matched_exposure_keyword(caplog, tmp_path):
     assert any("EXPTIME" in message for message in matches)
 
 
-# Clicking a star calls plt.show(), which warns on the non-interactive backend.
-@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_seeing_profile_save_apertures(tmp_path, profile_stars):
     # Make sure that saving partial photometery settings works
     phot_settings = PhotometryWorkingDirSettings()
@@ -211,9 +222,7 @@ def test_seeing_profile_save_apertures(tmp_path, profile_stars):
     with pytest.raises(ValueError, match="does not exist"):
         phot_settings.load()
 
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     click_first_star(profile_widget, tmp_path, profile_stars)
 
     profile_widget.save()
@@ -226,8 +235,6 @@ def test_seeing_profile_save_apertures(tmp_path, profile_stars):
     )
 
 
-# Clicking a star calls plt.show(), which warns on the non-interactive backend.
-@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_seeing_profile_save_writes_widget_radius_to_settings_file(
     tmp_path, profile_stars
 ):
@@ -237,9 +244,7 @@ def test_seeing_profile_save_writes_widget_radius_to_settings_file(
     # directly, the way the aperture-radius UI control does) to check the
     # full GUI -> pipeline value flow: a value entered in the radius widget
     # ends up in the saved PhotometryWorkingDirSettings.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     click_first_star(profile_widget, tmp_path, profile_stars)
 
     new_radius = profile_widget.aperture_settings.value["radius"] + 5
@@ -251,14 +256,10 @@ def test_seeing_profile_save_writes_widget_radius_to_settings_file(
     assert settings.photometry_apertures.radius == new_radius
 
 
-# Clicking a star calls plt.show(), which warns on the non-interactive backend.
-@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_seeing_profile_save_box_title(tmp_path, profile_stars):
     # Save box title ends with different characters depending on whether values
     # need to be saved.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     click_first_star(profile_widget, tmp_path, profile_stars)
     profile_widget.aperture_settings.di_widgets["radius"].value = 3
 
@@ -273,9 +274,7 @@ def test_seeing_profile_save_disabled_until_star_clicked(tmp_path):
     # The width estimate can only be set by clicking a star, and its default
     # is far too small for real images, so saving waits for a click. Editing
     # a value or toggling the variable_aperture box must not enable saving.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     save_bar = profile_widget.aperture_settings.savebuttonbar
     assert save_bar.bn_save.disabled
     assert NEEDS_STAR_CLICK_MESSAGE in save_bar.message.value
@@ -288,9 +287,7 @@ def test_seeing_profile_save_disabled_until_star_clicked(tmp_path):
 
 
 def test_seeing_profile_save_before_star_click_writes_nothing(tmp_path):
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     profile_widget.save()
 
     with pytest.raises(ValueError, match="does not exist"):
@@ -299,12 +296,8 @@ def test_seeing_profile_save_before_star_click_writes_nothing(tmp_path):
     assert NEEDS_STAR_CLICK_MESSAGE in message
 
 
-# Clicking a star calls plt.show(), which warns on the non-interactive backend.
-@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_seeing_profile_star_click_enables_save(tmp_path, profile_stars):
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     # An edit before the click leaves unsaved_changes already set, so the
     # click itself does not change it.
     profile_widget.aperture_settings.di_widgets["radius"].value = 2.5
@@ -316,14 +309,10 @@ def test_seeing_profile_star_click_enables_save(tmp_path, profile_stars):
     assert NEEDS_STAR_CLICK_MESSAGE not in save_bar.message.value
 
 
-# Clicking a star calls plt.show(), which warns on the non-interactive backend.
-@pytest.mark.filterwarnings("ignore:FigureCanvasAgg is non-interactive:UserWarning")
 def test_seeing_profile_error_messages_no_star(tmp_path, capsys):
     # Make sure the appropriate error message is displayed when a click happens on
     # a region with no star, and that the message only appears once.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     # An image with no stars
     load_test_image(profile_widget, tmp_path)
 
@@ -351,12 +340,79 @@ def test_seeing_profile_error_messages_no_star(tmp_path, capsys):
     assert "No star found" not in capsys.readouterr().out
 
 
+def test_seeing_profile_click_puts_one_image_in_each_graph(tmp_path, profile_stars):
+    # Each of the three graph panels should hold exactly one PNG image after
+    # a click, and a second click should replace it, not add another.
+    profile_widget = make_profile_widget(tmp_path)
+    load_test_image(profile_widget, tmp_path, profile_stars)
+
+    for star in (0, 1):
+        click(
+            profile_widget,
+            profile_stars["x_mean"][star],
+            profile_stars["y_mean"][star],
+        )
+        for output in graph_outputs(profile_widget):
+            assert len(output.outputs) == 1
+            png = base64.b64decode(output.outputs[0]["data"]["image/png"])
+            assert png.startswith(b"\x89PNG")
+
+
+def test_seeing_profile_click_without_camera_shows_message(tmp_path, profile_stars):
+    # The net counts and SNR graphs need a camera. With none chosen, a click
+    # should still draw the seeing profile and put a message in the other
+    # two panels, not raise part way through drawing.
+    profile_widget = spf.SeeingProfileWidget(_testing_path=tmp_path)
+    click_first_star(profile_widget, tmp_path, profile_stars)
+
+    profile, *need_camera = graph_outputs(profile_widget)
+    assert "image/png" in profile.outputs[0]["data"]
+    for output in need_camera:
+        assert len(output.outputs) == 1
+        assert "camera" in output.outputs[0]["text"]
+
+
+def test_seeing_profile_graphs_not_known_to_pyplot(tmp_path, profile_stars):
+    # The graphs must not be pyplot figures. In a kernel that handles widget
+    # messages on more than one thread, the inline backend shows and closes
+    # every pyplot figure after each message, which can happen while the
+    # graphs are being drawn (#805).
+    plt.close("all")
+    profile_widget = make_profile_widget(tmp_path)
+    click_first_star(profile_widget, tmp_path, profile_stars)
+    # Changing the settings redraws the graphs too.
+    profile_widget.aperture_settings.di_widgets["radius"].value = 3
+
+    assert plt.get_fignums() == []
+
+
+def test_seeing_profile_graphs_drawn_once_per_change(tmp_path, profile_stars, mocker):
+    # The first click used to draw the graphs twice: once because it
+    # changes the aperture settings and once more at the end of the click.
+    profile_widget = make_profile_widget(tmp_path)
+    draw = mocker.spy(profile_widget, "_update_plots")
+
+    click_first_star(profile_widget, tmp_path, profile_stars)
+    assert draw.call_count == 1
+
+    # A click on another star changes the settings again...
+    click(profile_widget, profile_stars["x_mean"][1], profile_stars["y_mean"][1])
+    assert draw.call_count == 2
+
+    # ...and a click on the same star leaves them as they are, but the
+    # graphs are still redrawn.
+    click(profile_widget, profile_stars["x_mean"][1], profile_stars["y_mean"][1])
+    assert draw.call_count == 3
+
+    # Changing a setting without a click redraws as well.
+    profile_widget.aperture_settings.di_widgets["radius"].value = 3
+    assert draw.call_count == 4
+
+
 def test_click_dispatcher_ignores_non_click_events(tmp_path, profile_stars):
     # Mouse messages other than clicks should not trigger the profile
     # calculation.
-    profile_widget = spf.SeeingProfileWidget(
-        camera=Camera(**TEST_CAMERA_VALUES), _testing_path=tmp_path
-    )
+    profile_widget = make_profile_widget(tmp_path)
     load_test_image(profile_widget, tmp_path, profile_stars)
 
     star_loc_x, star_loc_y = profile_stars["x_mean"][0], profile_stars["y_mean"][0]

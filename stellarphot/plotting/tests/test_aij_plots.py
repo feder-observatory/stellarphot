@@ -1,5 +1,6 @@
 # Licensed under a 3-clause BSD style license - see LICENSE.rst
 
+import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.figure import Figure
 
@@ -76,3 +77,15 @@ def test_seeing_plot_with_photometry_settings():
     assert "Radius 5.0" in texts
     assert "Back> 12.0" in texts
     assert "<Back 23.0" in texts
+
+
+def test_seeing_plot_draws_on_given_figure():
+    # A figure passed in is drawn on and returned, and pyplot does not make
+    # a figure of its own. See #805.
+    plt.close("all")
+    fig = Figure()
+    returned = seeing_plot(**fake_profile_data(), figure=fig)
+
+    assert returned is fig
+    assert plt.get_fignums() == []
+    assert f"Radius {4 * HWHM:2.1f}" in annotation_texts(fig)
