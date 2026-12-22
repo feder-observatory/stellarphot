@@ -14,7 +14,10 @@ from stellarphot.plotting import plot_transit_lightcurve
 pytest.importorskip("pytransit")
 pytest.importorskip("lmfit")
 
-from stellarphot.transit_fitting import TransitModelFit  # noqa: E402
+from stellarphot.transit_fitting import (  # noqa: E402
+    TransitModelFit,
+    TransitModelOptions,
+)
 
 # The night used by these tests: three hours of 1-minute points, with a
 # 5 ppt transit in the middle, binned into 10-minute bins for the fit.
@@ -83,9 +86,10 @@ def _make_night(seed=20261213):
     return photometry, binned, tess_info, midpoint
 
 
-def _make_model(binned, midpoint):
+def _make_model(binned, midpoint, model_options=None):
     # A transit model set up on the binned night; it does not need to be fit
-    # for the plot to be drawn.
+    # for the plot to be drawn. The options say which parameters are held
+    # fixed.
     mod = TransitModelFit()
     mod.setup_model(
         binned_data=binned,
@@ -93,17 +97,18 @@ def _make_model(binned, midpoint):
         depth=1000 * _DEPTH,
         duration=_DURATION.to_value(u.day),
         period=3.0,
+        model_options=model_options,
     )
     return mod
 
 
-def _plot_night(tmp_path, monkeypatch, **kwargs):
+def _plot_night(tmp_path, monkeypatch, model_options=None, **kwargs):
     # Draw the transit plot of the test night and return the axes and model.
     # The plot is saved to a file in the current directory, so work in a
     # temporary one.
     monkeypatch.chdir(tmp_path)
     photometry, binned, tess_info, midpoint = _make_night()
-    mod = _make_model(binned, midpoint)
+    mod = _make_model(binned, midpoint, model_options=model_options)
     plot_transit_lightcurve(photometry, mod, tess_info, _BIN_SIZE, **kwargs)
     ax = matplotlib.pyplot.gcf().axes[0]
     return ax, photometry, mod
@@ -117,6 +122,16 @@ def _close_figures():
 
 def _legend_rms(label):
     return float(re.search(r"RMS=([0-9.]+)", label).group(1))
+
+
+def _model_legend(ax):
+    # The legend entry of the transit model line.
+    (label,) = [
+        line.get_label()
+        for line in ax.get_lines()
+        if "Transit Model" in line.get_label()
+    ]
+    return label
 
 
 def test_blue_row_rms_is_scatter_of_plotted_points(tmp_path, monkeypatch):
@@ -149,3 +164,37 @@ def test_rows_are_spaced_by_row_spacing(tmp_path, monkeypatch, row_spacing):
     np.testing.assert_allclose(red.get_ydata(), detrended - spacing)
     np.testing.assert_allclose(green.get_ydata(), detrended - 2 * spacing)
     np.testing.assert_allclose(green_model.get_ydata(), detrended_model - 2 * spacing)
+
+
+@pytest.mark.parametrize(
+    "option, quantity",
+    [
+        ("keep_radius_orbit_fixed", "a/R*"),
+        ("keep_transit_time_fixed", "Tc"),
+        ("keep_radius_planet_fixed", "(Rp/R*)^2"),
+    ],
+)
+@pytest.mark.parametrize("held_fixed", [True, False])
+def test_model_legend_brackets_only_fixed_parameters(
+    tmp_path, monkeypatch, option, quantity, held_fixed
+):
+    # Brackets in the model's legend entry mark a parameter that was held
+    # fixed in the fit, so each one must follow the fit options.
+    options = TransitModelOptions(**{option: held_fixed})
+    ax, _, _ = _plot_night(tmp_path, monkeypatch, model_options=options)
+    label = _model_legend(ax)
+
+    assert f"{quantity}=" in label
+    assert (f"[{quantity}=" in label) == held_fixed
+
+
+def test_model_legend_period_limb_darkening_and_inclination(tmp_path, monkeypatch):
+    # The period and the limb darkening coefficients are never fit, so each
+    # is in its own brackets. The inclination is fit, so it is shown without
+    # brackets, after a/R*.
+    ax, _, _ = _plot_night(tmp_path, monkeypatch)
+    label = _model_legend(ax)
+
+    assert label.startswith("rel_flux_T1 Transit Model ([P=3.0000], ")
+    assert label.endswith("[u1=0.3], [u2=0.3])")
+    assert re.search(r"a/R\*=[0-9.]+, i=90\.0, ", label)
