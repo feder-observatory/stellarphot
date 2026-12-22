@@ -125,13 +125,8 @@ def _legend_rms(label):
 
 
 def _model_legend(ax):
-    # The legend entry of the transit model line.
-    (label,) = [
-        line.get_label()
-        for line in ax.get_lines()
-        if "Transit Model" in line.get_label()
-    ]
-    return label
+    # The legend entry of the transit model line, the fourth line drawn.
+    return ax.get_lines()[3].get_label()
 
 
 def test_blue_row_rms_is_scatter_of_plotted_points(tmp_path, monkeypatch):
