@@ -89,3 +89,11 @@ def test_seeing_plot_draws_on_given_figure():
     assert returned is fig
     assert plt.get_fignums() == []
     assert f"Radius {4 * HWHM:2.1f}" in annotation_texts(fig)
+
+
+def test_seeing_plot_y_label():
+    # The profile is drawn with the sky subtracted and scaled to its peak, so
+    # the label should not say that the values are counts in ADU.
+    fig = seeing_plot(**fake_profile_data(), figure=Figure())
+
+    assert fig.axes[0].get_ylabel() == "Sky-subtracted counts / peak"
