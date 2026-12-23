@@ -182,10 +182,81 @@ class MagnitudeSystemTransform(BaseModel):
     )
 
 
-class PanStarrs1ToJohnsonCousinsMixin:
+class PanStarrs1PolynomialMixin:
     """
-    Implementation of the Pan-STARRS1 to Johnson-Cousins transformation.
+    Implementation of the Pan-STARRS1 to Johnson-Cousins and SDSS
+    transformations.
     """
+
+    def _terms(
+        self, ps1_band_for_V: str
+    ) -> list[tuple[MagnitudeTransformPolynomial, int]]:
+        """
+        For each passband of ``to_system``, the transform whose polynomial in
+        the g - r color is added to a Pan-STARRS1 magnitude, and the index of
+        that magnitude's passband.
+        """
+        # There are three options in the Pan-STARRS1 paper for the V band:
+        # g_p1, r_p1, and w_p1.
+        base = {"B": "gp1", "V": ps1_band_for_V, "Rc": "rp1", "Ic": "ip1"}
+        base |= {"g": "gp1", "r": "rp1", "i": "ip1", "z": "zp1"}
+        return [
+            (
+                self.transform_information[(base[band], band)],
+                self.from_system.passbands.index(base[band]),
+            )
+            for band in self.to_system.passbands
+        ]
+
+    def partials(
+        self, from_magnitudes: np.typing.ArrayLike, ps1_band_for_V: str = "gp1"
+    ) -> np.ndarray:
+        """
+        Partial derivatives of the transformed magnitudes with respect to the
+        Pan-STARRS1 magnitudes.
+
+        Parameters
+        ----------
+        from_magnitudes : np.typing.ArrayLike
+            Pan-STARRS1 magnitudes, with shape (p,) or (n, p), where n is the
+            number of stars and p the number of passbands in ``from_system``.
+
+        ps1_band_for_V : str, optional
+            Pan-STARRS1 band to use as the base magnitude for the V band. Not
+            used in the transformation to SDSS.
+
+        Returns
+        -------
+        np.ndarray
+            Array of shape (q, p) or (n, q, p), where q is the number of
+            passbands in ``to_system``. Element ``[..., i, j]`` is the
+            derivative of output passband ``i`` with respect to input passband
+            ``j``.
+
+        Notes
+        -----
+        The g and r errors reach every output passband through the color, so
+        the errors of the outputs are not independent. Anything applied after
+        this transform needs these derivatives, not just the output errors, to
+        propagate the Pan-STARRS1 errors correctly.
+        """
+        from_magnitudes = np.asarray(from_magnitudes)
+        g, r = (self.from_system.passbands.index(band) for band in ("gp1", "rp1"))
+        color = from_magnitudes[..., g] - from_magnitudes[..., r]
+        terms = self._terms(ps1_band_for_V)
+        partials = np.zeros(
+            from_magnitudes.shape[:-1] + (len(terms), from_magnitudes.shape[-1])
+        )
+        for index, (transform, from_band) in enumerate(terms):
+            # The transform is base magnitude plus polynomial in the
+            # g - r color, so the partial with respect to each input
+            # band is the polynomial's derivative through the color
+            # (+1 for gp1, -1 for rp1) plus one for the base band.
+            dpoly_dcolor = transform.polynomial.deriv()(color)
+            partials[..., index, g] += dpoly_dcolor
+            partials[..., index, r] -= dpoly_dcolor
+            partials[..., index, from_band] += 1.0
+        return partials
 
     def __call__(
         self,
@@ -194,18 +265,18 @@ class PanStarrs1ToJohnsonCousinsMixin:
         from_magnitude_errors: np.typing.ArrayLike | None = None,
     ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
         """
-        Transform Pan-STARRS1 magnitudes to Johnson-Cousins magnitudes.
+        Transform Pan-STARRS1 magnitudes to the passbands of ``to_system``.
 
         Parameters
         ----------
         from_magnitudes : np.typing.ArrayLike
-            Pan-STARRS1 magnitudes to transform. The shape should either be (6,)
-            or (n, 6), where n is the number of magnitudes in the Pan-STARRS1 system
-            you wish to transform to Johnson-Cousins system. The result has the
-            shape (4,) or (n, 4) to match.
+            Pan-STARRS1 magnitudes to transform, with shape (p,) or (n, p),
+            where n is the number of stars and p the number of passbands in
+            ``from_system``. The result has the shape (4,) or (n, 4) to match.
 
         ps1_band_for_V : str, optional
-            Pan-STARRS1 band to use as the base magnitude for the V band.
+            Pan-STARRS1 band to use as the base magnitude for the V band. Not
+            used in the transformation to SDSS.
 
         from_magnitude_errors : np.typing.ArrayLike, optional
             Errors in the Pan-STARRS1 magnitudes, same shape as
@@ -250,59 +321,28 @@ class PanStarrs1ToJohnsonCousinsMixin:
         to_mags = np.zeros(
             from_magnitudes.shape[:-1] + (len(self.to_system.passbands),)
         )
-        to_errors = np.zeros_like(to_mags)
-        for index, jc_band in enumerate(self.to_system.passbands):
-            to_band_name = jc_band
-            match to_band_name:
-                case "B":
-                    from_band_name = "gp1"
-
-                case "V":
-                    # There are three options in the Pan-STARRS1 paper
-                    # for the V band: g_p1, r_p1, and w_p1.
-                    from_band_name = ps1_band_for_V
-                case "Rc":
-                    from_band_name = "rp1"
-                case "Ic":
-                    from_band_name = "ip1"
-                case _:  # pragma: no cover
-                    raise ValueError(
-                        f"Unknown band name {to_band_name} for "
-                        f"transformation from Pan-STARRS1 to Johnson-Cousins."
-                    )
-
-            transform = self.transform_information[(from_band_name, to_band_name)]
+        terms = self._terms(ps1_band_for_V)
+        for index, (transform, from_band) in enumerate(terms):
             to_mags[..., index] = (
-                transform.polynomial(color)
-                + from_magnitudes[..., from_band_index[from_band_name]]
+                transform.polynomial(color) + from_magnitudes[..., from_band]
             )
-
-            if from_magnitude_errors is not None:
-                # The transform is base magnitude plus polynomial in the
-                # g - r color, so the partial with respect to each input
-                # band is the polynomial's derivative through the color
-                # (+1 for gp1, -1 for rp1) plus one for the base band.
-                dpoly_dcolor = transform.polynomial.deriv()(color)
-                partials = np.zeros(from_magnitudes.shape)
-                partials[..., from_band_index["gp1"]] += dpoly_dcolor
-                partials[..., from_band_index["rp1"]] -= dpoly_dcolor
-                partials[..., from_band_index[from_band_name]] += 1.0
-                to_errors[..., index] = np.sqrt(
-                    np.sum((partials * from_magnitude_errors) ** 2, axis=-1)
-                    + transform.residual**2
-                )
 
         # Undo the promotion above, if there was one, so that the output shape
         # always matches the input shape. Squeezing unconditionally would turn
         # a single-row (1, 6) input into a (4,) result that callers cannot
         # index by column.
-        if input_was_1d:
-            to_mags = to_mags[0]
-            to_errors = to_errors[0]
+        if from_magnitude_errors is None:
+            return to_mags[0] if input_was_1d else to_mags
 
-        if from_magnitude_errors is not None:
-            return to_mags, to_errors
-        return to_mags
+        partials = self.partials(from_magnitudes, ps1_band_for_V)
+        residuals = np.array([transform.residual for transform, _ in terms])
+        to_errors = np.sqrt(
+            np.sum((partials * from_magnitude_errors[..., np.newaxis, :]) ** 2, axis=-1)
+            + residuals**2
+        )
+        if input_was_1d:
+            return to_mags[0], to_errors[0]
+        return to_mags, to_errors
 
 
 class MatrixTransformMixin:
@@ -342,9 +382,7 @@ class MatrixTransformMixin:
         return self.transform_information.array @ from_magnitudes
 
 
-class PanStarrs1ToJohnsonCousins(
-    PanStarrs1ToJohnsonCousinsMixin, MagnitudeSystemTransform
-):
+class PanStarrs1ToJohnsonCousins(PanStarrs1PolynomialMixin, MagnitudeSystemTransform):
     """
     Class for transforming Pan-STARRS1 magnitudes to Johnson-Cousins magnitudes.
     """
@@ -356,6 +394,22 @@ class PanStarrs1ToJohnsonCousins(
         """
         # Load the transformation from a file
         path = Path(get_pkg_data_path("data/PS1_to_JC.json"))
+        return cls.model_validate_json(path.read_text())
+
+
+class PanStarrs1ToSDSS(PanStarrs1PolynomialMixin, MagnitudeSystemTransform):
+    """
+    Class for transforming Pan-STARRS1 g, r, i and z magnitudes to the system
+    of the SDSS 2.5 m telescope, with the quadratic relations in Table 6 of
+    `Tonry et al. (2012) <https://doi.org/10.1088/0004-637x/750/2/99>`_.
+    """
+
+    @classmethod
+    def load(cls) -> "PanStarrs1ToSDSS":
+        """
+        Load the Pan-STARRS1 to SDSS transformation from a file.
+        """
+        path = Path(get_pkg_data_path("data/PS1_to_SDSS.json"))
         return cls.model_validate_json(path.read_text())
 
 
@@ -372,6 +426,58 @@ class USNOPrimeToSDSSDR7(MatrixTransformMixin, MagnitudeSystemTransform):
         # Load the transformation from a file
         path = Path(get_pkg_data_path("data/USNO_SDSS_to_SDSS_DR7.json"))
         return cls.model_validate_json(path.read_text())
+
+
+def panstarrs1_to_usno_prime(ps1_magnitudes, ps1_magnitude_errors):
+    """
+    Transform Pan-STARRS1 g, r, i and z magnitudes to the primed Sloan system,
+    g', r', i' and z'.
+
+    Parameters
+    ----------
+    ps1_magnitudes : np.ndarray
+        Pan-STARRS1 g, r, i and z magnitudes, in that order, with shape (n, 4).
+
+    ps1_magnitude_errors : np.ndarray
+        Errors in the Pan-STARRS1 magnitudes, same shape as ``ps1_magnitudes``.
+
+    Returns
+    -------
+    tuple of np.ndarray
+        The g', r', i' and z' magnitudes and their errors, each with shape
+        (n, 4). A star with a NaN magnitude or error in any band has NaN for
+        all of them.
+
+    Notes
+    -----
+    This is `PanStarrs1ToSDSS` followed by the inverse of `USNOPrimeToSDSSDR7`,
+    which has no published scatter to add to the errors. The Pan-STARRS1 errors
+    are propagated through both steps together, because the g and r errors
+    reach every band through the g - r color. The four input errors, and the
+    published scatters of the four first-step relations, are taken to be
+    independent.
+    """
+    # A star with a NaN magnitude or error in any band gets NaN in every band,
+    # so it never has a magnitude without an error or the reverse.
+    missing = np.isnan(ps1_magnitudes + ps1_magnitude_errors).any(axis=1)
+    ps1_magnitudes = np.where(missing[:, np.newaxis], np.nan, ps1_magnitudes)
+
+    ps1_to_sdss = PanStarrs1ToSDSS.load()
+    # Leave out u, which no other band depends on. The last column of the
+    # matrix is the constant term.
+    matrix = USNOPrimeToSDSSDR7.load().transform_information.array[1:5]
+    inverse = np.linalg.inv(matrix[:, 1:5])
+    primed = (ps1_to_sdss(ps1_magnitudes) - matrix[:, 5]) @ inverse.T
+
+    partials = inverse @ ps1_to_sdss.partials(ps1_magnitudes)
+    scatter = [
+        ps1_to_sdss.transform_information[(f"{band}p1", band)].residual
+        for band in "griz"
+    ]
+    variance = np.einsum(
+        "nij,nj->ni", partials**2, ps1_magnitude_errors**2
+    ) + inverse**2 @ np.square(scatter)
+    return primed, np.sqrt(variance)
 
 
 def transform_apass_bands(table, apply_sdssdr7_transform: bool = False):
@@ -532,6 +638,11 @@ def transform_refcat2_bands(table):
     ----------
     table : `astropy.table.Table`
         Table of catalog information. This is assumed to be in "passband" format
+
+    Notes
+    -----
+    This reads the native Pan-STARRS1 magnitudes, ``gp1``, ``rp1``, ``ip1``
+    and ``zp1``, not the primed Sloan ones `stellarphot.refcat2` makes from them.
     """
     transform = PanStarrs1ToJohnsonCousins.load()
 
@@ -540,10 +651,10 @@ def transform_refcat2_bands(table):
 
     transform_input = np.array(
         [
-            table["mag_SG"],
-            table["mag_SR"],
-            table["mag_SI"],
-            table["mag_SZ"],
+            table["mag_gp1"],
+            table["mag_rp1"],
+            table["mag_ip1"],
+            table["mag_zp1"],
             [0] * num_rows,  # Placeholder for the y_p1 band
             [0] * num_rows,  # Placeholder for the w_p1 band
         ]
@@ -553,18 +664,18 @@ def transform_refcat2_bands(table):
     # respect to z is identically zero for every output band -- none of the
     # transforms use z -- so a missing z error cannot change the answer and
     # zeros are used for it.
-    error_columns = ["mag_error_SG", "mag_error_SR", "mag_error_SI"]
+    error_columns = ["mag_error_gp1", "mag_error_rp1", "mag_error_ip1"]
     have_errors = all(column in table.colnames for column in error_columns)
 
     error_input = None
     if have_errors:
         zeros = np.zeros(num_rows)
-        z_error = table["mag_error_SZ"] if "mag_error_SZ" in table.colnames else zeros
+        z_error = table["mag_error_zp1"] if "mag_error_zp1" in table.colnames else zeros
         error_input = np.array(
             [
-                table["mag_error_SG"],
-                table["mag_error_SR"],
-                table["mag_error_SI"],
+                table["mag_error_gp1"],
+                table["mag_error_rp1"],
+                table["mag_error_ip1"],
                 z_error,
                 zeros,  # Placeholder for the y_p1 band
                 zeros,  # Placeholder for the w_p1 band

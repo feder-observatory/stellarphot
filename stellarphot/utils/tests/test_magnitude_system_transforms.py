@@ -16,6 +16,7 @@ from stellarphot.utils.magnitude_system_transforms import (
     MagnitudeTransformPolynomial,
     PanStarrs1ToJohnsonCousins,
     USNOPrimeToSDSSDR7,
+    panstarrs1_to_usno_prime,
     transform_apass_bands,
     transform_refcat2_bands,
 )
@@ -74,7 +75,7 @@ def _refcat2_error_table():
         np.array([0.04, 0.07]),
     ]
     table = _passband_table(
-        ["SG", "SR", "SI", "SZ"],
+        ["gp1", "rp1", "ip1", "zp1"],
         [[14.0, 15.0], [13.6, 14.4], [13.4, 14.1], [13.3, 14.0]],
         errors=errors,
     )
@@ -363,6 +364,63 @@ class TestPanStarrs1ToJohnsonCousins:
         assert shapes == [(4,)] * len(shapes)
 
 
+class TestPanStarrs1ToUSNOPrime:
+    # Three stars, as rows of PS1 g, r, i, z, with g - r of 0.2, 0.7 and 1.3.
+    ps1 = np.array(
+        [
+            [15.2, 15.0, 14.9, 14.85],
+            [16.0, 15.3, 15.0, 14.9],
+            [17.3, 16.0, 15.4, 15.1],
+        ]
+    )
+
+    def test_magnitudes(self):
+        # Table 6 of Tonry et al. (2012), worked by hand; e.g. for g of the
+        # second star, 0.013 + 0.145 * 0.7 + 0.019 * 0.7**2 = 0.12381.
+        sdss = self.ps1 + [
+            [0.04276, 0.00008, -0.00240, 0.00472],
+            [0.12381, 0.00523, 0.00760, -0.02018],
+            [0.23361, 0.01603, 0.02620, -0.05798],
+        ]
+        primed, _ = panstarrs1_to_usno_prime(self.ps1, np.zeros_like(self.ps1))
+        # The published primed -> SDSS relations must undo the second step.
+        ones = np.ones(3)
+        back = USNOPrimeToSDSSDR7.load()(np.vstack([ones, primed.T, ones]))
+        np.testing.assert_allclose(back[1:5].T, sdss, rtol=0, atol=1e-10)
+
+    def test_errors(self):
+        ps1_errors = np.array([0.01, 0.02, 0.03, 0.04])
+        _, errors = panstarrs1_to_usno_prime(self.ps1[1:2], ps1_errors[np.newaxis])
+        # Slopes of the Table 6 polynomials at g - r = 0.7, and the scatters.
+        slope = np.array([0.1716, 0.0138, 0.025, -0.0558])
+        scatter = np.array([0.008, 0.004, 0.004, 0.010])
+        sdss_per_ps1 = np.eye(4)
+        sdss_per_ps1[:, 0] += slope
+        sdss_per_ps1[:, 1] -= slope
+        # The primed -> SDSS relations solved for r', i', g' and z'.
+        a, b = 0.035 / 0.994, 0.041 / 0.994
+        r, i = np.array([0, 1 - a, a, 0]), np.array([0, -b, 1 + b, 0])
+        g, z = (np.eye(4)[0] + 0.06 * r) / 1.06, (np.eye(4)[3] + 0.03 * i) / 1.03
+        primed_per_sdss = np.array([g, r, i, z])
+        # The PS1 g and r errors reach every band through the color, so the
+        # two steps are chained before squaring; e.g. the r error enters g'
+        # as (-0.1716 from the color + 0.0570 from r') / 1.06 = -0.108.
+        primed_per_ps1 = primed_per_sdss @ sdss_per_ps1
+        np.testing.assert_allclose(primed_per_ps1[0, 1], -0.108, atol=5e-4)
+        expected = np.sqrt(
+            primed_per_ps1**2 @ ps1_errors**2 + primed_per_sdss**2 @ scatter**2
+        )
+        np.testing.assert_allclose(errors[0], expected)
+
+    def test_star_missing_a_value_has_no_results(self):
+        mags, errors = self.ps1.copy(), np.full((3, 4), 0.01)
+        mags[0, 2] = np.nan  # No i magnitude
+        errors[1, 3] = np.nan  # No z error
+        for result in panstarrs1_to_usno_prime(mags, errors):
+            assert np.isnan(result[:2]).all()
+            assert np.isfinite(result[2]).all()
+
+
 class TestCatalogTransforms:
     @pytest.mark.remote_data
     def test_apass_adds_RI(self):
@@ -510,7 +568,7 @@ class TestCatalogTransforms:
         table, (eg, er, ei, _) = _refcat2_error_table()
         transformed = transform_refcat2_bands(table)
 
-        color = np.asarray(table["mag_SG"]) - np.asarray(table["mag_SR"])
+        color = np.asarray(table["mag_gp1"]) - np.asarray(table["mag_rp1"])
         published = {
             "B": (np.polynomial.Polynomial([0.212, 0.556, 0.034]), 0.032, "g"),
             "V": (np.polynomial.Polynomial([0.005, -0.536, 0.011]), 0.012, "g"),
@@ -540,7 +598,7 @@ class TestCatalogTransforms:
         # what it would get with a z error column present.
         with_z, _ = _refcat2_error_table()
         without_z = with_z.copy()
-        del without_z["mag_error_SZ"]
+        del without_z["mag_error_zp1"]
 
         expected = transform_refcat2_bands(with_z)
         transformed = transform_refcat2_bands(without_z)
@@ -561,7 +619,7 @@ class TestCatalogTransforms:
 
     def test_refcat2_transform_without_errors_adds_no_error_columns(self):
         table = _passband_table(
-            ["SG", "SR", "SI", "SZ"], [[14.0], [13.6], [13.4], [13.3]]
+            ["gp1", "rp1", "ip1", "zp1"], [[14.0], [13.6], [13.4], [13.3]]
         )
         transformed = transform_refcat2_bands(table)
         for band in ("B", "V", "R", "I"):

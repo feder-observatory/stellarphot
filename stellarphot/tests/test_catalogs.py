@@ -30,6 +30,10 @@ from stellarphot.catalogs import (
     refcat2,
     vsx_vizier,
 )
+from stellarphot.utils.magnitude_system_transforms import (
+    panstarrs1_to_usno_prime,
+    transform_refcat2_bands,
+)
 
 # ICRS coordinates of EY UMa, the center of the field used in the remote-data
 # refcat2 tests. Values from SIMBAD; a fixed coordinate is used instead of
@@ -377,7 +381,7 @@ def test_apass_dr9_offline_clip_by_frame(mocker):
     assert set(clipped["ra"].value) <= set(unclipped["ra"].value)
 
 
-def test_refcat2_offline(mocker):
+def _raw_refcat2():
     # data/all_refcat2_ey_uma.ecsv holds refcat2 rows already run through
     # _process_refcat2 (galaxy/non-Gaia filtering plus id generation), saved
     # before tidying. Reading it back drops the mask on e_pmRA/e_pmDE/e_Gmag
@@ -388,7 +392,11 @@ def test_refcat2_offline(mocker):
     # MaskedColumn. Filtering is then a no-op (nothing left to filter) and
     # id generation just reproduces the same ids.
     raw_refcat2 = Table.read(get_pkg_data_filename("data/all_refcat2_ey_uma.ecsv"))
-    raw_refcat2 = Table(raw_refcat2, masked=True)
+    return Table(raw_refcat2, masked=True)
+
+
+def test_refcat2_offline(mocker):
+    raw_refcat2 = _raw_refcat2()
     query = mocker.patch(_QUERY_REGION, return_value=[raw_refcat2])
 
     result = refcat2(_ey_uma_header(), radius=10 * u.arcmin)
@@ -401,6 +409,54 @@ def test_refcat2_offline(mocker):
     # ids must be unique per star, same check as test_find_refcat2.
     n_stars = len(set(zip(result["ra"].value, result["dec"].value, strict=True)))
     assert len(set(result["id"])) == n_stars
+
+
+def test_refcat2_offline_sloan_bands_are_primed(mocker):
+    # SG, SR, SI and SZ are refcat2's Pan-STARRS1 magnitudes converted to the
+    # primed Sloan system; the native ones are kept, and B, V, R and I still
+    # come from those (#510).
+    raw = _raw_refcat2()
+    raw.sort("RA_ICRS")
+    # A few refcat2 stars have neither a z magnitude nor its error.
+    raw["zmag"].mask[0] = True
+    raw["e_zmag"].mask[0] = True
+    native, native_errors = (
+        np.column_stack(
+            [raw[f"{prefix}{band}mag"].astype(float).filled(np.nan) for band in "griz"]
+        )
+        for prefix in ("", "e_")
+    )
+    primed, primed_errors = panstarrs1_to_usno_prime(native, native_errors)
+    mocker.patch(_QUERY_REGION, return_value=[raw])
+
+    result = refcat2(_ey_uma_header(), radius=10 * u.arcmin)
+    result.sort("ra")
+
+    for index, band in enumerate("griz"):
+        for passband, mags, errors in [
+            (f"S{band.upper()}", primed, primed_errors),
+            (f"{band}p1", native, native_errors),
+        ]:
+            rows = result[result["passband"] == passband]
+            # Without z the first star has no Sloan magnitudes or errors.
+            missing = passband.startswith("S") or passband == "zp1"
+            for column, expected in [("mag", mags), ("mag_error", errors)]:
+                values = np.ma.filled(rows[column], np.nan)
+                np.testing.assert_allclose(values, expected[:, index])
+                assert np.isnan(values[0]) == missing
+
+    # B, V, R and I of EY UMa, as this same call gave them in commit 4622e152,
+    # before SG, SR, SI and SZ were converted.
+    wide = result.passband_columns(
+        passbands=["B", "V", "R", "I"], transformer=transform_refcat2_bands
+    )
+    (ey_uma,) = wide[wide["id"] == EY_UMA_REFCAT2_ID]
+    np.testing.assert_allclose(
+        [ey_uma[f"mag_{band}"] for band in "BVRI"],
+        [15.26177, 15.18548, 15.11154, 14.63206],
+        rtol=0,
+        atol=1e-5,
+    )
 
 
 def _vsx_raw_from_processed(processed):

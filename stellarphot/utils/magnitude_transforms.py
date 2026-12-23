@@ -171,10 +171,10 @@ _CATALOG_NAMES = ("apass_dr9", "refcat2")
 # The color conventionally used with each canonical passband, for a caller
 # who names a band but no color. Which color goes with a band is a convention
 # rather than something derivable, so a band that is not here has to be asked
-# about rather than guessed at. Limited to the bands the two catalog fetches
-# below can actually supply -- apass_dr9 fetches B, V, R, I, SR, SG and SI,
-# refcat2 fetches B, V, R and I -- so U, SU and SZ are left out even though
-# AAVSO recognizes them: naming a color built from a band the catalog cannot
+# about rather than guessed at. Limited to the bands both catalog fetches
+# below can actually supply -- B, V, R, I, SR, SG and SI; refcat2 has SZ as
+# well, APASS does not -- so U, SU and SZ are left out even though AAVSO
+# recognizes them: naming a color built from a band the catalog cannot
 # return would only replace this lookup's raise with a `KeyError` further on.
 _CONVENTIONAL_COLOR = {
     "B": ("B", "V"),

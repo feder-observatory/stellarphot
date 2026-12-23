@@ -121,6 +121,29 @@ def _process_refcat2(catalog):
     return catalog
 
 
+def _refcat2_griz_to_sloan_primed(catalog):
+    """
+    Replace the g, r, i and z columns of a raw refcat2 table with primed Sloan
+    magnitudes, keeping the native Pan-STARRS1 values as ``gp1mag``,
+    ``e_gp1mag`` and so on.
+    """
+    # Imported here because stellarphot.utils imports this module.
+    from .utils.magnitude_system_transforms import panstarrs1_to_usno_prime
+
+    # to_pandas turns masked values into NaN.
+    native = [
+        catalog[[f"{prefix}{band}mag" for band in "griz"]].to_pandas().to_numpy(float)
+        for prefix in ("", "e_")
+    ]
+    primed = panstarrs1_to_usno_prime(*native)
+    for prefix, values in zip(("", "e_"), primed, strict=True):
+        for index, band in enumerate("griz"):
+            name = f"{prefix}{band}mag"
+            catalog.rename_column(name, f"{prefix}{band}p1mag")
+            catalog[name] = values[:, index]
+    return catalog
+
+
 def apass_dr9(
     field_center,
     radius=1 * u.degree,
@@ -390,7 +413,8 @@ def refcat2(
 
     magnitude_limit : float, optional
         If provided, only return items with magnitudes less than or equal
-        to this value.
+        to this value. The limit is applied to the native Pan-STARRS1
+        magnitude; see Notes.
 
     magnitude_limit_passband : str, optional, default is "SR"
         If provided, the passband to use for the magnitude limit. The name of
@@ -419,6 +443,28 @@ def refcat2(
 
     Tonry, J. L., Denneau, L., Flewelling, H., et al. 2018, ApJ, 867,
     https://iopscience.iop.org/article/10.3847/1538-4357/aae386
+
+    The g, r, i and z magnitudes in refcat2 are on the Pan-STARRS1 system.
+    They are kept as passbands ``gp1``, ``rp1``, ``ip1`` and ``zp1``, and
+    ``SG``, ``SR``, ``SI`` and ``SZ`` hold them converted to the primed Sloan
+    system, u'g'r'i'z', which the APASS Sloan magnitudes are on. The conversion
+    goes first to the system of the SDSS 2.5 m telescope, with the quadratic
+    relations in Table 6 of
+    `Tonry et al. (2012) <https://doi.org/10.1088/0004-637X/750/2/99>`_, and
+    then to the primed system, with the inverse of the
+    `published primed to SDSS relations
+    <https://classic.sdss.org/dr7/algorithms/jeg_photometric_eq_dr1.php#usno2SDSS>`_.
+    No zero-point offsets are added. The errors are the catalog errors
+    propagated through both steps, plus the published scatter of the first
+    step in quadrature.
+
+    A star missing any of g, r, i or z, or the error of one, has none of
+    ``SG``, ``SR``, ``SI`` and ``SZ``; about 0.05% of stars at r 12-16 lack z.
+
+    The magnitude limit is applied to the native Pan-STARRS1 magnitude when the
+    catalog is queried, not to the converted one, so a returned star can be
+    fainter than the limit in the converted band: by about 0.1 mag in ``SG``,
+    and by under 0.02 mag for nearly all stars in ``SR``.
     """
     refcat2_colnames = {
         # There is no refcat2 ID number; a coordinate-based designation is
@@ -461,16 +507,23 @@ def refcat2(
         clip_by_frame=clip_by_frame,
         padding=padding,
         colname_map=refcat2_colnames,
-        prepare_catalog=_process_refcat2,
+        prepare_catalog=lambda raw: _refcat2_griz_to_sloan_primed(
+            _process_refcat2(raw)
+        ),
         magnitude_limit=magnitude_limit,
         magnitude_limit_passband=magnitude_limit_passband,
+        # The default, with a digit allowed in the passband so that the
+        # columns holding the native magnitudes, e.g. gp1mag, are found.
+        mag_column_regex=r"^([a-zA-Z]+[0-9]?'?|[a-zA-Z]+'?-[a-zA-Z]+'?)_?mag$",
         backends=backends,
     )
 
     # Translate the passbands to AAVSO standard names.
     # No need to change B and V since those are already correct.
     # Do this *after* initialization so that the original passband names
-    # are used for the tidy-ification operation.
+    # are used for the tidy-ification operation. The g, r, i and z here are
+    # the primed Sloan magnitudes; the native passbands, gp1 and the rest,
+    # have no AAVSO name and keep their own.
     raw_catalog.passband_map = PassbandMap(
         name="refcat2",
         your_filter_names_to_aavso={

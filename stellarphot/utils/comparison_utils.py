@@ -147,8 +147,9 @@ def crossmatch_APASS2VSX(CCD, RD, vsx, catalog="APASS DR9", magnitude_limit=None
 
     Notes
     -----
-    The magnitude limit applies only to refcat2, in SR, the passband
-    `mag_scale` selects comparison stars in. A query that returns no stars is
+    The magnitude limit applies only to refcat2, to its native Pan-STARRS1 r,
+    which is within 0.02 mag of the SR that `mag_scale` selects comparison
+    stars in for nearly all stars. A query that returns no stars is
     an error, so the limit sent to refcat2 is never brighter than 12, which
     always returns some; `mag_scale` applies the actual limits afterwards.
     """
