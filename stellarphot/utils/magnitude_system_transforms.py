@@ -321,34 +321,28 @@ class PanStarrs1PolynomialMixin:
         to_mags = np.zeros(
             from_magnitudes.shape[:-1] + (len(self.to_system.passbands),)
         )
-        to_errors = np.zeros_like(to_mags)
         terms = self._terms(ps1_band_for_V)
         for index, (transform, from_band) in enumerate(terms):
             to_mags[..., index] = (
                 transform.polynomial(color) + from_magnitudes[..., from_band]
             )
 
-        if from_magnitude_errors is not None:
-            partials = self.partials(from_magnitudes, ps1_band_for_V)
-            residuals = np.array([transform.residual for transform, _ in terms])
-            to_errors = np.sqrt(
-                np.sum(
-                    (partials * from_magnitude_errors[..., np.newaxis, :]) ** 2, axis=-1
-                )
-                + residuals**2
-            )
-
         # Undo the promotion above, if there was one, so that the output shape
         # always matches the input shape. Squeezing unconditionally would turn
         # a single-row (1, 6) input into a (4,) result that callers cannot
         # index by column.
-        if input_was_1d:
-            to_mags = to_mags[0]
-            to_errors = to_errors[0]
+        if from_magnitude_errors is None:
+            return to_mags[0] if input_was_1d else to_mags
 
-        if from_magnitude_errors is not None:
-            return to_mags, to_errors
-        return to_mags
+        partials = self.partials(from_magnitudes, ps1_band_for_V)
+        residuals = np.array([transform.residual for transform, _ in terms])
+        to_errors = np.sqrt(
+            np.sum((partials * from_magnitude_errors[..., np.newaxis, :]) ** 2, axis=-1)
+            + residuals**2
+        )
+        if input_was_1d:
+            return to_mags[0], to_errors[0]
+        return to_mags, to_errors
 
 
 class MatrixTransformMixin:
