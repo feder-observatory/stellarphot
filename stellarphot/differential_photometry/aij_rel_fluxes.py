@@ -318,8 +318,9 @@ def add_relative_flux_column(
             bjds.extend(group["bjd"].jd)
 
         # Each (ephemeral) group had a BJD, this adds the column to the
-        # original table.
-        flux_group["bjd"] = Time(bjds, scale="tdb", format="jd")
+        # original table. Time ignores the mask of the values in a list, so stack
+        # them first. A row without an exposure has a masked BJD.
+        flux_group["bjd"] = Time(np.stack(bjds), scale="tdb", format="jd")
 
     if verbose:
         print("Writing photometry data with relative flux columns")

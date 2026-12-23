@@ -6,6 +6,7 @@ import pytest
 from astropy.coordinates import SkyCoord
 from astropy.table import Table
 from astropy.time import Time
+from astropy.utils.exceptions import AstropyUserWarning
 
 from stellarphot import PhotometryData, SourceListData
 from stellarphot.differential_photometry.aij_rel_fluxes import (
@@ -401,6 +402,25 @@ def _run_add_relative_flux_column(phot_data):
     assert output_file.exists()
 
     return PhotometryData.read(output_file)
+
+
+@pytest.mark.usefixtures("change_to_tmp_dir")
+def test_add_relative_flux_column_missing_exposure(simple_photometry_data):
+    # A row without an exposure has no BJD. It must not get a made-up one.
+    phot_data = simple_photometry_data
+    expected = phot_data["bjd"].jd
+    del phot_data["bjd"]
+    phot_data["exposure"][1] = np.nan
+
+    with pytest.warns(AstropyUserWarning, match="BJD could not be computed for 1 of"):
+        bjd = _run_add_relative_flux_column(phot_data)["bjd"]
+
+    has_bjd = np.arange(len(phot_data)) != 1
+    np.testing.assert_array_equal(bjd.mask, ~has_bjd)
+    # The BJD is for the middle of the field, so it can differ by a second.
+    np.testing.assert_allclose(
+        bjd[has_bjd].unmasked.jd, expected[has_bjd], rtol=0, atol=1 / 86400
+    )
 
 
 @pytest.mark.usefixtures("change_to_tmp_dir")
