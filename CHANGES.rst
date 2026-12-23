@@ -407,6 +407,10 @@ Bug Fixes
 + The transit plot's legend now puts brackets only around the model parameters
   that were held fixed in the fit; before, a/R* and the depth were never
   bracketed and Tc always was. The inclination is added to the legend. [#809]
++ ``refcat2()`` now converts the catalog's Pan-STARRS1 g, r, i and z to the
+  primed Sloan system for ``SG``, ``SR``, ``SI`` and ``SZ``, instead of only
+  renaming them, which left ``SG`` about 0.1 mag too bright. The native values
+  are kept as ``gp1``, ``rp1``, ``ip1`` and ``zp1``. [#NNN]
 
 2.1.2 (2026-07-19)
 -------------------

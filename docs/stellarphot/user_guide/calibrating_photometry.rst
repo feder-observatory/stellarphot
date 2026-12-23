@@ -88,8 +88,9 @@ as if the catalog had no error column at all.
 
 Which bands have an error depends on the catalog.
 :class:`~stellarphot.CatalogData` builds ``mag_error_<band>`` for the bands a
-catalog measured itself -- B, V, SG, SR and SI for APASS DR9, the Sloan bands
-for refcat2 -- while the Johnson-Cousins R and I are added afterwards by
+catalog measured itself -- B, V, SG, SR and SI for APASS DR9, the Pan-STARRS1
+bands and the SG, SR, SI and SZ made from them for refcat2 -- while the
+Johnson-Cousins R and I are added afterwards by
 :func:`~stellarphot.utils.magnitude_system_transforms.transform_apass_bands`
 and
 :func:`~stellarphot.utils.magnitude_system_transforms.transform_refcat2_bands`,
@@ -103,6 +104,15 @@ about the transform by more than they claim to be uncertain reports a
 ``fit_redchi`` well above one,
 and where the catalog's uncertainty is the reason, weighting cannot know that
 but the scatter still shows up there.
+
+The SG, SR, SI and SZ of refcat2 are not what the catalog measured:
+:func:`~stellarphot.refcat2` converts them from the Pan-STARRS1 system to the
+primed Sloan system that APASS is on, and its documentation says how. No
+zero-point offsets are added, and some are known to be left over. A comparison
+of about 8,500 stars against SDSS DR18, made before the last step to the primed
+system, left offsets of about -0.016 mag in g, -0.005 in r, -0.022 in i and
+-0.032 in z, SDSS minus converted refcat2, and a small color trend in r and i,
+about -0.02 mag per magnitude of g - r.
 
 Whichever way it is weighted, the total uncertainty the fit weights each
 star by is bounded below by ``min_fit_sigma``, 0.01 mag by default and ``0``

@@ -1,0 +1,68 @@
+{
+    "name": "PAN-STARRS1 to SDSS",
+    "reference": "https://doi.org/10.1088/0004-637x/750/2/99",
+    "from_system": {
+        "name": "PANSTARRS1",
+        "passbands": [
+            "gp1",
+            "rp1",
+            "ip1",
+            "zp1"
+            ]
+    },
+    "to_system": {
+        "name": "SDSSDR7",
+        "passbands": [
+            "g",
+            "r",
+            "i",
+            "z"
+        ]
+    },
+    "transform_information": {
+        "gp1,g":{
+            "name": "gp1 to g",
+            "from_passband": "gp1",
+            "to_passband": "g",
+            "polynomial_coefficients": [
+                0.013,
+                0.145,
+                0.019
+            ],
+            "residual": 0.008
+        },
+        "rp1,r": {
+            "name": "rp1 to r",
+            "from_passband": "rp1",
+            "to_passband": "r",
+            "polynomial_coefficients": [
+                -0.001,
+                0.004,
+                0.007
+            ],
+            "residual": 0.004
+        },
+        "ip1,i": {
+            "name": "ip1 to i",
+            "from_passband": "ip1",
+            "to_passband": "i",
+            "polynomial_coefficients": [
+                -0.005,
+                0.011,
+                0.010
+            ],
+            "residual": 0.004
+        },
+        "zp1,z": {
+            "name": "zp1 to z",
+            "from_passband": "zp1",
+            "to_passband": "z",
+            "polynomial_coefficients": [
+                0.013,
+                -0.039,
+                -0.012
+            ],
+            "residual": 0.010
+        }
+    }
+}
