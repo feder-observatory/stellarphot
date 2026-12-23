@@ -410,7 +410,7 @@ Bug Fixes
 + ``refcat2()`` now converts the catalog's Pan-STARRS1 g, r, i and z to the
   primed Sloan system for ``SG``, ``SR``, ``SI`` and ``SZ``, instead of only
   renaming them, which left ``SG`` about 0.1 mag too bright. The native values
-  are kept as ``gp1``, ``rp1``, ``ip1`` and ``zp1``. [#NNN]
+  are kept as ``gp1``, ``rp1``, ``ip1`` and ``zp1``. [#813]
 
 2.1.2 (2026-07-19)
 -------------------
