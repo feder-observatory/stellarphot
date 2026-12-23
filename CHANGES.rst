@@ -409,7 +409,7 @@ Bug Fixes
   bracketed and Tc always was. The inclination is added to the legend. [#809]
 + With photutils 3, photometry no longer shows a divide-by-zero
   ``RuntimeWarning`` when a star width is fit to a patch of sky with no star
-  in it. The widths themselves are unchanged.
+  in it. The widths themselves are unchanged. [#820]
 
 2.1.2 (2026-07-19)
 -------------------
