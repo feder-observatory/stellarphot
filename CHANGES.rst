@@ -236,11 +236,9 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
-+ ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts an
-  ``astropy.wcs.WCS`` as the field center; it had rebuilt the WCS from the
-  object and raised ``AttributeError``. A WCS without ``pixel_shape`` or a
-  FITS header without ``NAXIS1``/``NAXIS2`` now raises a clear
-  ``ValueError`` instead of ``TypeError``. [#528]
++ ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
+  instead of raising ``AttributeError``, and raises a clear ``ValueError``
+  when the frame size is unknown. [#812]
 + ``seeing_plot()`` no longer raises a ``ValidationError`` when called without
   ``photometry_settings``; the fallback settings it builds now use the ``gap``
   and ``annulus_width`` fields, and the annulus radii are unchanged. [#667]

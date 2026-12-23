@@ -1344,11 +1344,11 @@ class CatalogData(BaseEnhancedTable):
                 )
             center = SkyCoord(*wcs.wcs.crval, unit="deg")
 
-        if clip_by_frame and wcs.pixel_shape is None:
+        if clip_by_frame and (wcs.pixel_shape is None or len(wcs.pixel_shape) != 2):
             raise ValueError(
                 "To clip entries by frame the WCS must define the frame size: "
                 "pass a FITS header with NAXIS1/NAXIS2 or a WCS with "
-                "pixel_shape set."
+                "pixel_shape set to two values."
             )
 
         # Get catalog via cone search -- all columns, no limit on rows
