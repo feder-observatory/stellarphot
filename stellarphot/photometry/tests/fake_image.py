@@ -218,7 +218,7 @@ class FakeCCDImage(CCDData):
                 del self.header[key]
 
 
-def shift_FakeCCDImage(ccd_data, x_shift, y_shift):
+def shift_FakeCCDImage(ccd_data, x_shift, y_shift, seed):
     """
     Create a test CCD image based on the first test image with the central
     positions shifted by the given amount.  To prevent any sources being
@@ -236,6 +236,10 @@ def shift_FakeCCDImage(ccd_data, x_shift, y_shift):
 
         y_shift : int
             The amount of shift in y direction (in pixels)
+
+        seed : int
+            Seed for the noise in the new image. Use a different one for each
+            image, so that no two have the same noise.
 
     Returns:
         `FakeCCDImage`: A new CCDData object.
@@ -280,7 +284,10 @@ def shift_FakeCCDImage(ccd_data, x_shift, y_shift):
         tuple(shifted_ccd_data.image_shape), shifted_ccd_data.sources
     )
     background = make_noise_image(
-        srcs.shape, mean=shifted_ccd_data.mean_noise, stddev=shifted_ccd_data.noise_dev
+        srcs.shape,
+        mean=shifted_ccd_data.mean_noise,
+        stddev=shifted_ccd_data.noise_dev,
+        seed=seed,
     )
     shifted_ccd_data.data = srcs + background
 
