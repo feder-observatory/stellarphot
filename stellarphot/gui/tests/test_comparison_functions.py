@@ -526,17 +526,13 @@ def test_target_list_sets_target_coord_over_object_name(monkeypatch, has_target_
     assert comparison_widget.target_coord.separation(expected) < 1e-6 * u.arcsec
 
 
-def test_target_coord_is_image_center_without_list_or_resolvable_name(monkeypatch):
+@pytest.mark.usefixtures("fixed_name_lookup")
+def test_target_coord_is_image_center_without_list_or_resolvable_name():
     # With no target list and an object name that cannot be resolved the
     # target is the center of the image. The image is not square, so this
     # also checks that x and y are not swapped.
     comparison_widget, ccd = _viewer_with_target()
     comparison_widget.ccd = ccd
-
-    def from_name(name):
-        raise NameResolveError(f"Unable to find coordinates for name '{name}'")
-
-    monkeypatch.setattr(cf.SkyCoord, "from_name", from_name)
 
     comparison_widget._set_object()
 
@@ -2214,7 +2210,7 @@ def test_fixed_file_can_be_chosen_again(existing_list_viewer, tmp_path):
 
 
 @pytest.mark.remote_data
-def test_loading_second_image_succeeds(tmp_path):
+def test_loading_second_image_succeeds(tmp_path, fixed_name_lookup):
     # Regression test for #384
 
     # Make a comparison viewer and load TIC 402828941
@@ -2233,7 +2229,7 @@ def test_loading_second_image_succeeds(tmp_path):
 
     _choose_image(comparison_widget, path)
 
-    TIC_coord = SkyCoord(305.45862498, 19.43593327, unit="deg")
+    TIC_coord = fixed_name_lookup["TIC 402828941"]
     # Make sure we have the TIC star as the target coordinates
     assert comparison_widget.target_coord.separation(TIC_coord) < 10 * u.arcsec
 
@@ -2242,7 +2238,7 @@ def test_loading_second_image_succeeds(tmp_path):
     # ccd2.data = np.zeros(CCD_SHAPE)
     wasp_file = tmp_path / "wasp-10.fits"
     ccd2.write(wasp_file, overwrite=True)
-    wasp_coord = SkyCoord(348.99291924, 31.46286002, unit="deg")
+    wasp_coord = fixed_name_lookup["WASP-10"]
 
     _choose_image(comparison_widget, wasp_file)
     # Make sure we have WASP-10 as the target coordinates
@@ -2259,7 +2255,7 @@ def test_loading_second_image_succeeds(tmp_path):
 
 @pytest.mark.remote_data
 @pytest.mark.parametrize("tic_id", [402828941, 367710318])
-def test_loading_input_source_list(tmp_path, tic_id):
+def test_loading_input_source_list(tmp_path, tic_id, fixed_name_lookup):
     # Test that we can load a source list from a file
     comparison_widget = _viewer_in_mode("generate")
     compressed_input_source_list = get_pkg_data_filename(
@@ -2284,7 +2280,7 @@ def test_loading_input_source_list(tmp_path, tic_id):
     _choose_image(comparison_widget, path)
 
     # Until there is a source list the object name sets the target...
-    wasp_coord = SkyCoord(348.99291924, 31.46286002, unit="deg")
+    wasp_coord = fixed_name_lookup["WASP-10"]
     assert comparison_widget.target_coord.separation(wasp_coord) < 1 * u.arcsec
 
     comparison_widget._choose_input_source_list.value = input_source_list
