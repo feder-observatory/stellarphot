@@ -39,7 +39,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
       - run: pixi run --environment ${{ matrix.environment }} test
 
   build-full:
@@ -56,5 +56,5 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
       - run: pixi run --environment ${{ matrix.environment }} test
