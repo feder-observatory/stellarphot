@@ -184,11 +184,11 @@ def tess_tic_expected_values():
 
 
 @pytest.fixture
-def fixed_name_lookup(monkeypatch):
+def fixed_name_lookup(mocker):
     # Replace the online lookup in SkyCoord.from_name with fixed positions, so
     # that a test does not depend on the Sesame service being up (#815). As
-    # with the real lookup, any other name raises NameResolveError. Returns the
-    # positions, keyed by name; WASP-10 is under each spelling the tests use.
+    # with the real lookup, any other name raises NameResolveError. WASP-10 is
+    # under each spelling the tests use.
     wasp_10 = SkyCoord(348.99291924, 31.46286002, unit="deg")
     positions = {
         "WASP-10": wasp_10,
@@ -203,8 +203,7 @@ def fixed_name_lookup(monkeypatch):
         except KeyError:
             raise NameResolveError(f"No fixed position for {name!r}") from None
 
-    monkeypatch.setattr(SkyCoord, "from_name", from_name)
-    return positions
+    mocker.patch.object(SkyCoord, "from_name", side_effect=from_name)
 
 
 @pytest.fixture
