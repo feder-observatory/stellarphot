@@ -1235,7 +1235,8 @@ class CatalogData(BaseEnhancedTable):
 
         clip_by_frame : bool, optional
             If ``True``, only return items that are within the field of view
-            of the frame. Default is ``True``.
+            of the frame. Default is ``False``. The WCS or header must define
+            the frame size (``WCS.pixel_shape`` or ``NAXIS1``/``NAXIS2``).
 
         padding : int, optional
             Coordinates need to be at least this many pixels in from the edge
@@ -1328,7 +1329,8 @@ class CatalogData(BaseEnhancedTable):
                     "To clip entries by frame you must use a WCS as the first argument."
                 )
         elif isinstance(field_center, WCS):
-            center = SkyCoord(*field_center.wcs.crval, unit="deg")
+            wcs = field_center
+            center = SkyCoord(*wcs.wcs.crval, unit="deg")
         else:
             wcs = WCS(field_center)
             # The header may not have contained WCS information. In that case
@@ -1341,6 +1343,13 @@ class CatalogData(BaseEnhancedTable):
                     "coordinate."
                 )
             center = SkyCoord(*wcs.wcs.crval, unit="deg")
+
+        if clip_by_frame and wcs.pixel_shape is None:
+            raise ValueError(
+                "To clip entries by frame the WCS must define the frame size: "
+                "pass a FITS header with NAXIS1/NAXIS2 or a WCS with "
+                "pixel_shape set."
+            )
 
         # Get catalog via cone search -- all columns, no limit on rows
         column_filter = (
@@ -1388,7 +1397,6 @@ class CatalogData(BaseEnhancedTable):
         # desired.
         if clip_by_frame:
             cat_coords = SkyCoord(ra=cat["ra"], dec=cat["dec"])
-            wcs = WCS(field_center)
             in_fov = coords_in_frame(cat_coords, wcs, wcs.pixel_shape, padding=padding)
             cat = cat[in_fov]
 

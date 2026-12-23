@@ -384,6 +384,48 @@ def test_from_vizier_records_backend_as_source(mocker):
     assert query.call_count == 1
 
 
+def test_from_vizier_clips_a_wcs_by_frame():
+    # A WCS as the field center used to be rebuilt with WCS(field_center),
+    # which fails because a WCS is not a FITS header.
+    header = _ey_uma_header()
+    wcs = WCS(header)
+    backend = _Fake("canned", _raw_apass(), ("II/336/apass9",))
+
+    unclipped = apass_dr9(
+        wcs, radius=10 * u.arcmin, clip_by_frame=False, backends=[backend]
+    )
+    from_header = apass_dr9(
+        header, radius=10 * u.arcmin, clip_by_frame=True, backends=[backend]
+    )
+    from_wcs = apass_dr9(
+        wcs, radius=10 * u.arcmin, clip_by_frame=True, backends=[backend]
+    )
+
+    assert len(from_wcs) < len(unclipped)
+    assert list(from_wcs["ra"]) == list(from_header["ra"])
+    assert list(from_wcs["dec"]) == list(from_header["dec"])
+
+
+@pytest.mark.parametrize("as_wcs", [True, False])
+def test_from_vizier_clip_by_frame_needs_frame_shape(as_wcs):
+    # A WCS without pixel_shape, or a FITS header without NAXIS1/NAXIS2, has
+    # no frame to clip to; report that instead of failing to unpack None.
+    header = _ey_uma_header()
+    del header["NAXIS1"]
+    del header["NAXIS2"]
+    wcs = WCS(header)
+    assert wcs.pixel_shape is None
+    backend = _Fake("canned", _raw_apass(), ("II/336/apass9",))
+
+    with pytest.raises(ValueError, match="pixel_shape"):
+        apass_dr9(
+            wcs if as_wcs else header,
+            radius=10 * u.arcmin,
+            clip_by_frame=True,
+            backends=[backend],
+        )
+
+
 # ---------------------------------------------------------------------------
 # VizieR
 # ---------------------------------------------------------------------------
