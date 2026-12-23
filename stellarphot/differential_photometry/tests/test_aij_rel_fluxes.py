@@ -350,22 +350,26 @@ def test_comp_stars_missing_at_one_time_raises_error():
         calc_aij_relative_flux(input_table, comp_star, in_place=False)
 
 
-# Run in a temporary directory because add_relative_flux_column writes its
-# output file to the current working directory.
-@pytest.mark.usefixtures("change_to_tmp_dir")
-@pytest.mark.parametrize("bjd_already_present", [True, False])
-def test_add_relative_flux_column(simple_photometry_data, bjd_already_present):
-    # With bjd_already_present this is a regression test for #597 --
-    # add_relative_flux_column used to raise a NameError when the input
-    # photometry data already had a bjd column. Without it, the bjd column
-    # should be computed and added to the output.
-    phot_data = simple_photometry_data
+def _run_add_relative_flux_column(phot_data):
+    """
+    Run `add_relative_flux_column` on photometry data and read the result.
 
-    # The test data already has a bjd column, which triggered #597.
-    assert "bjd" in phot_data.colnames
-    if not bjd_already_present:
-        del phot_data["bjd"]
+    Parameters
+    ----------
+    phot_data : `stellarphot.PhotometryData`
+        Photometry to add relative flux to. Every star but the one with the
+        lowest ``star_id`` is used as a comparison star.
 
+    Returns
+    -------
+    `stellarphot.PhotometryData`
+        The table read back from the output file.
+
+    Notes
+    -----
+    Files are written to the current working directory, so tests that use this
+    should also use the ``change_to_tmp_dir`` fixture.
+    """
     phot_file = Path("photometry.ecsv")
     phot_data.write(phot_file)
 
@@ -391,16 +395,59 @@ def test_add_relative_flux_column(simple_photometry_data, bjd_already_present):
     source_list_file = Path("source_list.ecsv")
     source_list.write(source_list_file)
 
-    # With a pre-existing bjd column this used to raise a NameError because
-    # the grouped table was only created when the bjd column was missing.
     add_relative_flux_column(phot_file, source_list_file, verbose=True)
 
     output_file = Path("photometry-relative-flux.ecsv")
     assert output_file.exists()
 
-    output_data = PhotometryData.read(output_file)
+    return PhotometryData.read(output_file)
+
+
+@pytest.mark.usefixtures("change_to_tmp_dir")
+@pytest.mark.parametrize("bjd_already_present", [True, False])
+def test_add_relative_flux_column(simple_photometry_data, bjd_already_present):
+    # With bjd_already_present this is a regression test for #597 --
+    # add_relative_flux_column used to raise a NameError when the input
+    # photometry data already had a bjd column, because the grouped table was
+    # only created when the column was missing. Without it, the bjd column
+    # should be computed and added to the output.
+    phot_data = simple_photometry_data
+
+    # The test data already has a bjd column, which triggered #597.
+    assert "bjd" in phot_data.colnames
+    if not bjd_already_present:
+        del phot_data["bjd"]
+
+    output_data = _run_add_relative_flux_column(phot_data)
+
     assert "bjd" in output_data.colnames
     assert np.all(np.isfinite(output_data["bjd"].jd))
     assert "relative_flux" in output_data.colnames
     assert np.all(np.isfinite(output_data["relative_flux"]))
     assert np.all(output_data["relative_flux"] > 0)
+
+
+@pytest.mark.usefixtures("change_to_tmp_dir")
+def test_add_relative_flux_column_bjd_across_ra_zero(simple_photometry_data):
+    # The BJD is computed at the center of the field. When the stars are on
+    # both sides of RA 0 the plain mean of their RAs is on the other side of
+    # the sky, which put the BJD off by minutes.
+    phot_data = simple_photometry_data
+    middle = (phot_data["ra"].min() + phot_data["ra"].max()) / 2
+    phot_data["ra"] = (phot_data["ra"] - middle) % (360 * u.degree)
+    assert phot_data["ra"].min() < 1 * u.degree
+    assert phot_data["ra"].max() > 359 * u.degree
+
+    # With no coordinates given, each star's own position is used.
+    phot_data.add_bjd_col()
+    expected = {row["star_id"]: row["bjd"].jd for row in phot_data}
+    del phot_data["bjd"]
+
+    output_data = _run_add_relative_flux_column(phot_data)
+
+    expected_bjd = [expected[star_id] for star_id in output_data["star_id"]]
+    # The stars are within half a degree of the center, so their own light
+    # travel times are within a few seconds of the one for the center.
+    np.testing.assert_allclose(
+        (output_data["bjd"].jd - expected_bjd) * 86400, 0, atol=5
+    )
