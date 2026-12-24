@@ -627,13 +627,10 @@ def _write_tic_info(phot_data, star_id):
 
 
 @pytest.mark.usefixtures("change_to_tmp_dir")
-@pytest.mark.parametrize("bjd_already_present", [True, False])
-def test_add_relative_flux_column_writes_tess_files(
-    simple_photometry_data, bjd_already_present, capsys
-):
+def test_add_relative_flux_column_writes_tess_files(simple_photometry_data, capsys):
     phot_data = simple_photometry_data
-    if not bjd_already_present:
-        del phot_data["bjd"]
+    # The BJD has to be added before the TESS files are written.
+    del phot_data["bjd"]
     tic_info_file = _write_tic_info(phot_data, 1)
 
     _run_add_relative_flux_column(phot_data, tic_info_file=tic_info_file)

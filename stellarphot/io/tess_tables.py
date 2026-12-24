@@ -24,28 +24,6 @@ class TessTablesError(Exception):
     """A reason the TESS tables cannot be written, explained in plain words."""
 
 
-def _marker_names(photometry):
-    """
-    The source list label of each row of the photometry.
-
-    Parameters
-    ----------
-    photometry : `stellarphot.PhotometryData`
-        Photometry with a ``marker name`` column.
-
-    Returns
-    -------
-    `numpy.ndarray` of str
-        The labels, with "" for a star that is not in the source list.
-
-    Notes
-    -----
-    An empty label comes back as a masked value when the photometry is read
-    from an ECSV file, with other text behind the mask.
-    """
-    return np.asarray(np.ma.filled(photometry["marker name"], "")).astype(str)
-
-
 def _target_coord(photometry, toi):
     """
     Find the target in the photometry and check that it is star 1.
@@ -123,7 +101,7 @@ def aperture_locations_table(photometry, target):
     stars = photometry[first_row]
     coords = SkyCoord(stars["ra"], stars["dec"])
     used = np.asarray(stars["used_as_comparison"], dtype=bool)
-    names = _marker_names(stars).astype(object)
+    names = np.ma.filled(stars["marker name"], "").astype(object)
     names[(names == "APASS comparison") & ~used] = "comparison not used"
 
     _, image = _number_images(photometry)
@@ -189,7 +167,8 @@ def write_tess_tables(photometry, toi, folder):
     name``, are written. The photometry usually has many more, because it is
     done before the list is cut down.
     """
-    listed = photometry[_marker_names(photometry) != ""]
+    # An empty label is masked when the photometry is read from a file.
+    listed = photometry[np.ma.filled(photometry["marker name"], "") != ""]
     target = _target_coord(listed, toi)
 
     folder = Path(folder)
