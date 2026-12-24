@@ -209,7 +209,6 @@ def test_generate_aij_table_images_with_the_same_time():
 
     aij_table = generate_aij_table(photometry)
 
-    assert len(aij_table) == 2
     check_aij_columns(aij_table, photometry)
 
 

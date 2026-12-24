@@ -400,8 +400,7 @@ Bug Fixes
   marks the ones it used in a ``used_as_comparison`` column, which
   ``generate_aij_table`` now reads in place of a comparison table. [#814]
 + ``calc_aij_relative_flux`` and ``generate_aij_table`` no longer treat two
-  images that have the same ``date-obs`` as one image; images are told apart
-  by time and file name. [#814]
+  images that have the same ``date-obs`` as one image. [#814]
 + The comparison-star viewer no longer puts variable or comparison stars within
   100 pixels of an image edge in a source list. The photometry could not
   measure them, which left gaps in the star numbers. [#802]

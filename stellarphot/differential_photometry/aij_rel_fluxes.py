@@ -3,7 +3,7 @@ import warnings
 import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
-from astropy.table import QTable, Table
+from astropy.table import Table
 from astropy.time import Time
 
 from stellarphot import PhotometryData, SourceListData
@@ -43,10 +43,8 @@ def _number_images(photometry):
 
     Notes
     -----
-    Two rows are from the same image if their ``date-obs`` and their ``file``
-    are the same. The time is not enough: stacked images in different filters
-    can carry the same time, and their measurements would be mixed together.
-    Photometry with no ``file`` column is told apart by time alone.
+    The time alone is not enough: stacked images in different filters can
+    carry the same time. Without a ``file`` column, the time alone is used.
     """
     time = Time(photometry["date-obs"])
     keys = [time.jd1, time.jd2]
@@ -266,14 +264,9 @@ def calc_aij_relative_flux(
     bad_comps = set(is_all_good["star_id"][~is_all_good["good"]])
 
     # Check for comps that are only in some of the images
-    # Make a small table with just star IDs and the image of each row
     _, image = _number_images(star_data)
-    check_for_missing = Table(
-        data=[star_data[star_id_column], image],
-        names=["star_id", "image"],
-    ).group_by("image")
-    star_id_sets = check_for_missing.groups.aggregate(set)["star_id"]
-    good_ids = set.intersection(*star_id_sets)
+    ids = np.asarray(star_data[star_id_column])
+    good_ids = set.intersection(*(set(ids[image == i]) for i in set(image)))
     bad_comps_missing = set(is_all_good["star_id"]) - good_ids
     bad_comps = bad_comps | bad_comps_missing
 
@@ -327,8 +320,8 @@ def calc_aij_relative_flux(
     error_column_name = "noise_cnts"
     # Calculate comp star counts for each time
 
-    # Make a small table with just counts, errors and image for all of the
-    # comparison stars.
+    # Make a small table with just counts and errors for all of the comparison
+    # stars.
 
     comp_fluxes = star_data[counts_column_name, error_column_name][good]
     # Convert comp_fluxes to a regular Table, not a QTable, to work around
@@ -336,12 +329,11 @@ def calc_aij_relative_flux(
     # in which it was reported that QTable columns with units cannot be aggregated.
 
     comp_fluxes = Table(comp_fluxes)
-    comp_fluxes["image"] = image[good]
 
     # Check whether any of the columns are masked, but with no masked values,
     # and convert to regular column...eventually
 
-    comp_fluxes = comp_fluxes.group_by("image")
+    comp_fluxes = comp_fluxes.group_by(image[good])
     comp_totals = comp_fluxes.groups.aggregate(np.sum)[counts_column_name]
     # Count the comparison stars in each image by counting the rows in each
     # group. Counting nonzero fluxes would be wrong here -- exactly zero net
@@ -350,11 +342,17 @@ def calc_aij_relative_flux(
     comp_num_stars = np.diff(comp_fluxes.groups.indices)
     comp_errors = comp_fluxes.groups.aggregate(add_in_quadrature)[error_column_name]
 
-    comp_total_vector = np.ones_like(star_data[counts_column_name])
-    comp_error_vector = np.ones_like(star_data[error_column_name])
-
     if len(set(comp_num_stars)) > 1:
         raise RuntimeError("Different number of stars in comparison sets")
+
+    # Every image has a comparison star, so the groups are the images in the
+    # order of their numbers, and the image of a row picks out its total.
+    comp_total_vector = (
+        np.asarray(comp_totals)[image] * star_data[counts_column_name].unit
+    )
+    comp_error_vector = (
+        np.asarray(comp_errors)[image] * star_data[error_column_name].unit
+    )
 
     # Calculate relative flux for every star
 
@@ -365,17 +363,6 @@ def calc_aij_relative_flux(
     is_comp = np.zeros_like(star_data[counts_column_name]).value
     is_comp[good] = 1
     flux_offset = -star_data[counts_column_name] * is_comp
-
-    # Convert comp_fluxes back to a QTable and redo groups
-    comp_fluxes = QTable(comp_fluxes)
-    comp_fluxes = comp_fluxes.group_by("image")
-    # This seems a little hacky; there must be a better way
-    for image_key, comp_total, comp_error in zip(
-        comp_fluxes.groups.keys, comp_totals, comp_errors, strict=True
-    ):
-        this_image = image == image_key[0]
-        comp_total_vector[this_image] *= comp_total
-        comp_error_vector[this_image] = comp_error * comp_fluxes[error_column_name].unit
 
     # A comparison star is excluded from its own comparison ensemble: its
     # flux is removed from the comparison total (via flux_offset) and its

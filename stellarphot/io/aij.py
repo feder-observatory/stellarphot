@@ -475,7 +475,7 @@ def generate_aij_table(table_name):
     }
     star_ids, star_index = np.unique(table_name["star_id"], return_inverse=True)
     first_row, time_index = _number_images(table_name)
-    times = np.asarray(Time(table_name["date-obs"]).isot)[first_row]
+    times = Time(table_name["date-obs"][first_row]).isot
     # The row of the photometry that holds each star in each image, or -1.
     row = np.full((len(times), len(star_ids)), -1)
     row[time_index, star_index] = np.arange(len(table_name))
