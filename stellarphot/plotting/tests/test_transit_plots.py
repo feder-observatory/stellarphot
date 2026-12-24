@@ -27,6 +27,8 @@ _DURATION = 0.06 * u.day
 _BIN_SIZE = 10 * u.min
 _NOISE = 0.01
 _DEPTH = 0.005
+# The name the plot of this night is saved under when no path is given.
+_DEFAULT_PLOT_NAME = "TIC123456789-01_2023-02-25_Paul-P-Feder-0.4m_rp_lightcurve.png"
 
 
 def _make_night(seed=20261213):
@@ -104,8 +106,8 @@ def _make_model(binned, midpoint, model_options=None):
 
 def _plot_night(tmp_path, monkeypatch, model_options=None, **kwargs):
     # Draw the transit plot of the test night and return the axes and model.
-    # The plot is saved to a file in the current directory, so work in a
-    # temporary one.
+    # By default the plot is saved to a file in the current directory, so work
+    # in a temporary one.
     monkeypatch.chdir(tmp_path)
     photometry, binned, tess_info, midpoint = _make_night()
     mod = _make_model(binned, midpoint, model_options=model_options)
@@ -193,3 +195,25 @@ def test_model_legend_period_limb_darkening_and_inclination(tmp_path, monkeypatc
     assert label.startswith("rel_flux_T1 Transit Model ([P=3.0000], ")
     assert label.endswith("[u1=0.3], [u2=0.3])")
     assert re.search(r"a/R\*=[0-9.]+, i=90\.0, ", label)
+
+
+def test_plot_is_saved_in_working_directory_by_default(tmp_path, monkeypatch):
+    _plot_night(tmp_path, monkeypatch)
+
+    assert [path.name for path in tmp_path.iterdir()] == [_DEFAULT_PLOT_NAME]
+
+
+@pytest.mark.parametrize("as_string", [True, False])
+def test_save_as_saves_plot_only_at_that_path(tmp_path, monkeypatch, as_string):
+    # The folder does not exist yet, and nothing is left under the default
+    # name in the working directory.
+    working_dir = tmp_path / "work"
+    working_dir.mkdir()
+    save_as = tmp_path / "report" / "files" / "lightcurve.png"
+
+    _plot_night(
+        working_dir, monkeypatch, save_as=str(save_as) if as_string else save_as
+    )
+
+    assert save_as.read_bytes().startswith(b"\x89PNG")
+    assert list(working_dir.iterdir()) == []
