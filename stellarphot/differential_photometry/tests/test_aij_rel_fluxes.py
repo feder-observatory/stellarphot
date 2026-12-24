@@ -12,6 +12,8 @@ from stellarphot.differential_photometry.aij_rel_fluxes import (
     add_relative_flux_column,
     calc_aij_relative_flux,
 )
+from stellarphot.io.tess import TESS_REPORT_FOLDER
+from stellarphot.io.tests.test_tess_tables import make_toi, star_coord
 
 # Camera gain used to build the test photometry, in electron / adu. It is
 # not 1 so that mixing up noise in electrons with noise in ADU shows up.
@@ -471,7 +473,7 @@ def test_images_with_the_same_time_are_kept_apart():
     )
 
 
-def _run_add_relative_flux_column(phot_data):
+def _run_add_relative_flux_column(phot_data, not_listed=(), tic_info_file=None):
     """
     Run `add_relative_flux_column` on photometry data and read the result.
 
@@ -480,6 +482,12 @@ def _run_add_relative_flux_column(phot_data):
     phot_data : `stellarphot.PhotometryData`
         Photometry to add relative flux to. Every star but the one with the
         lowest ``star_id`` is used as a comparison star.
+
+    not_listed : iterable of int, optional
+        The ``star_id`` of each star to leave out of the source list.
+
+    tic_info_file : `pathlib.Path`, optional
+        TIC info file to pass on.
 
     Returns
     -------
@@ -498,7 +506,7 @@ def _run_add_relative_flux_column(phot_data):
     # comparison star coordinates are guaranteed to match.
     comp_ids = sorted(set(phot_data["star_id"]))[1:]
     marker_name = [
-        "APASS comparison" if star_id in comp_ids else "TESS Target"
+        "APASS comparison" if star_id in comp_ids else "TESS Targets"
         for star_id in phot_data["star_id"]
     ]
     source_table = Table(
@@ -511,11 +519,14 @@ def _run_add_relative_flux_column(phot_data):
             "marker name": marker_name,
         }
     )
+    source_table = source_table[~np.isin(source_table["star_id"], not_listed)]
     source_list = SourceListData(input_data=source_table)
     source_list_file = Path("source_list.ecsv")
     source_list.write(source_list_file)
 
-    add_relative_flux_column(phot_file, source_list_file, verbose=True)
+    add_relative_flux_column(
+        phot_file, source_list_file, verbose=True, tic_info_file=tic_info_file
+    )
 
     output_file = Path("photometry-relative-flux.ecsv")
     assert output_file.exists()
@@ -588,3 +599,78 @@ def test_add_relative_flux_column_prints_left_out_stars(simple_photometry_data, 
     np.testing.assert_array_equal(
         output_data["used_as_comparison"], np.isin(output_data["star_id"], [6, 9])
     )
+
+
+@pytest.mark.usefixtures("change_to_tmp_dir")
+def test_add_relative_flux_column_records_marker_names(simple_photometry_data):
+    # The source list label of each star is in the output file, and is empty
+    # for a star that is not in the list. No TIC info file is needed.
+    # Reading the file turns the empty label into a masked value.
+    output_data = _run_add_relative_flux_column(simple_photometry_data, not_listed=[9])
+
+    assert list(output_data["star_id"]) == [1, 6, 9, 12]
+    assert list(np.ma.filled(output_data["marker name"], "")) == [
+        "TESS Targets",
+        "APASS comparison",
+        "",
+        "APASS comparison",
+    ]
+    assert not Path(TESS_REPORT_FOLDER).exists()
+
+
+def _write_tic_info(phot_data, star_id):
+    """Write a TIC info file whose target is at the position of a star."""
+    tic_info_file = Path("TIC-237205154-info.json")
+    toi = make_toi(star_coord(phot_data, star_id))
+    tic_info_file.write_text(toi.model_dump_json())
+    return tic_info_file
+
+
+@pytest.mark.usefixtures("change_to_tmp_dir")
+@pytest.mark.parametrize("bjd_already_present", [True, False])
+def test_add_relative_flux_column_writes_tess_files(
+    simple_photometry_data, bjd_already_present, capsys
+):
+    phot_data = simple_photometry_data
+    if not bjd_already_present:
+        del phot_data["bjd"]
+    tic_info_file = _write_tic_info(phot_data, 1)
+
+    _run_add_relative_flux_column(phot_data, tic_info_file=tic_info_file)
+
+    written = sorted(path.name for path in Path(TESS_REPORT_FOLDER).iterdir())
+    assert len(written) == 2
+    assert written[0].endswith("_measurement_apertures.csv")
+    assert written[1].endswith("_measurements.csv")
+    printed = capsys.readouterr().out.splitlines()
+    assert sum(all(name in line for name in written) for line in printed) == 1
+    measurements = Table.read(Path(TESS_REPORT_FOLDER) / written[1])
+    assert {"rel_flux_T1", "rel_flux_C6"} < set(measurements.colnames)
+    assert np.all(np.isfinite(measurements["BJD_TDB"]))
+
+
+@pytest.mark.usefixtures("change_to_tmp_dir")
+@pytest.mark.parametrize(
+    "problem, message",
+    [
+        ("not star 1", "is star 6, not star 1"),
+        ("wrong file", "settings.json is not a TIC info file"),
+    ],
+)
+def test_add_relative_flux_column_says_why_no_tess_files(
+    simple_photometry_data, problem, message, capsys
+):
+    # The relative flux file is written even if the TESS files cannot be;
+    # _run_add_relative_flux_column checks that it is there.
+    if problem == "wrong file":
+        tic_info_file = Path("settings.json")
+        tic_info_file.write_text('{"camera": "a camera"}')
+    else:
+        tic_info_file = _write_tic_info(simple_photometry_data, 6)
+
+    _run_add_relative_flux_column(simple_photometry_data, tic_info_file=tic_info_file)
+
+    printed = capsys.readouterr().out
+    assert "The TESS files were not written" in printed
+    assert message in printed
+    assert not Path(TESS_REPORT_FOLDER).exists()
