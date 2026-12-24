@@ -20,7 +20,20 @@ from stellarphot.settings.astropy_pydantic import (
 )
 from stellarphot.transit_fitting.io import get_tic_info
 
-__all__ = ["tess_photometry_setup", "TessSubmission", "TOI", "TessTargetFile"]
+__all__ = [
+    "tess_photometry_setup",
+    "tess_report_folder",
+    "TessSubmission",
+    "TOI",
+    "TessTargetFile",
+    "TESS_REPORT_FOLDER",
+    "DEFAULT_TELESCOPE_CODE",
+]
+
+# Name of the folder the TESS report files of one night go in
+TESS_REPORT_FOLDER = "TESS-report-files"
+# Used in file names when the observatory has no TESS telescope code
+DEFAULT_TELESCOPE_CODE = "Paul-P-Feder-0.4m"
 
 # Makes me want to vomit, but....
 DEFAULT_TABLE_LOCATION = "who.the.heck.knows"
@@ -51,6 +64,27 @@ def _exofop_float(value, description):
         ) from err
 
 
+def tess_report_folder(photometry_file):
+    """
+    The folder for the TESS report files that go with a photometry file.
+
+    Parameters
+    ----------
+    photometry_file : str or `pathlib.Path`
+        Path of the photometry file of one night.
+
+    Returns
+    -------
+    `pathlib.Path`
+        Path of the folder, beside the photometry file.
+
+    Notes
+    -----
+    The folder is not created.
+    """
+    return Path(photometry_file).parent / TESS_REPORT_FOLDER
+
+
 @dataclass
 class TessSubmission:
     """
@@ -77,6 +111,8 @@ class TessSubmission:
     Attributes
     ----------
 
+    aperture_locations : str
+
     apertures : str
 
     base_name : str
@@ -87,6 +123,10 @@ class TessSubmission:
 
     filter: str
         The filter used for the observations, e.g. "Ic" or "Rc"
+
+    lightcurve : str
+
+    measurements : str
 
     planet_number : int
         The planet number, if applicable
@@ -180,6 +220,81 @@ class TessSubmission:
             planet_number=planet,
         )
 
+    @classmethod
+    def from_photometry(
+        cls, photometry, tic_id, passband=None, telescope_code=None, planet=1
+    ):
+        """
+        Create a TessSubmission from photometry
+
+        Parameters
+        ----------
+        photometry : `stellarphot.PhotometryData`
+            The photometry the report is about.
+
+        tic_id : int
+            The TIC ID of the target.
+
+        passband : str, optional
+            The passband of the images the report is for. Required if the
+            photometry has more than one passband.
+
+        telescope_code : str, optional
+            The telescope code, e.g. "SRO" or "TJO". Defaults to the TESS
+            telescope code of the photometry's observatory or, if there is
+            none, `DEFAULT_TELESCOPE_CODE`. Spaces inside it become dashes.
+
+        planet : int, optional
+            The planet number, e.g. 1 for ".01".
+
+        Returns
+        -------
+        `TessSubmission`
+            The submission for the images in that passband.
+
+        Raises
+        ------
+        ValueError
+            If ``passband`` is not given and the photometry does not have
+            exactly one passband, or if no image is in ``passband``.
+
+        Notes
+        -----
+        Spaces in a ``telescope_code`` argument are replaced with dashes
+        because the code becomes part of file names.
+        """
+        passbands = sorted({str(pb) for pb in photometry["passband"]})
+        found = ", ".join(passbands)
+        if passband is None:
+            if len(passbands) != 1:
+                raise ValueError(
+                    "A passband must be given because the photometry does not "
+                    f"have exactly one. Passbands found: {found}"
+                )
+            passband = passbands[0]
+        elif passband not in passbands:
+            raise ValueError(
+                f"No photometry in passband {passband!r}. Passbands found: {found}"
+            )
+
+        in_passband = photometry["passband"] == passband
+        first_date = Time(photometry["date-obs"][in_passband]).utc.min()
+
+        if telescope_code is None:
+            observatory = photometry.observatory
+            telescope_code = (
+                observatory and observatory.TESS_telescope_code
+            ) or DEFAULT_TELESCOPE_CODE
+        telescope_code = telescope_code.strip().replace(" ", "-")
+
+        return cls(
+            telescope_code=telescope_code,
+            filter=passband,
+            utc_start=first_date.strftime("%Y%m%d"),
+            tic_id=int(tic_id),
+            planet_number=planet,
+        )
+
     def _valid_tele_code(self):
         return len(self.telescope_code) > 0
 
@@ -246,6 +361,30 @@ class TessSubmission:
         e.g. "TIC123456789-01_20200101_SRO_Ic_measurements.apertures"
         """
         return self.base_name + "_measurements.apertures"
+
+    @property
+    def measurements(self):
+        """
+        The name of the measurements file,
+        e.g. "TIC123456789-01_20200101_SRO_Ic_measurements.csv"
+        """
+        return self.base_name + "_measurements.csv"
+
+    @property
+    def aperture_locations(self):
+        """
+        The name of the file of aperture locations,
+        e.g. "TIC123456789-01_20200101_SRO_Ic_measurement_apertures.csv"
+        """
+        return self.base_name + "_measurement_apertures.csv"
+
+    @property
+    def lightcurve(self):
+        """
+        The name of the light curve file,
+        e.g. "TIC123456789-01_20200101_SRO_Ic_lightcurve.png"
+        """
+        return self.base_name + "_lightcurve.png"
 
     @property
     def tic_coord(self):
