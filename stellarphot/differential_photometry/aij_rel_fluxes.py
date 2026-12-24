@@ -1,3 +1,5 @@
+import warnings
+
 import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
@@ -15,6 +17,101 @@ def add_in_quadrature(array):
     Add an array of numbers in quadrature.
     """
     return np.sqrt((array**2).sum())
+
+
+# The most comparison stars that the warning about stars left out names.
+MAX_STARS_NAMED = 10
+
+
+def _left_out_message(star_ids, n_images, counts, matched, used, n_listed, n_absent):
+    """
+    Say which comparison stars of the list were left out, and why.
+
+    Parameters
+    ----------
+    star_ids : `numpy.ndarray`
+        The star of each row of the photometry.
+
+    n_images : int
+        Number of images in the photometry.
+
+    counts : `numpy.ndarray`
+        Net counts of each row.
+
+    matched : `numpy.ndarray` of bool
+        Whether each row is at the position of a comparison star of the list.
+
+    used : `numpy.ndarray` of bool
+        Whether each row is of a comparison star that was used.
+
+    n_listed : int
+        Number of comparison stars in the list.
+
+    n_absent : int
+        Number of comparison stars in the list that are not in the photometry.
+
+    Returns
+    -------
+    str
+        The message, or "" if no star was left out. It has a line for each
+        star if there are `MAX_STARS_NAMED` or fewer to name, and otherwise a
+        line for each reason, with the number of stars.
+
+    Notes
+    -----
+    A list of every star in the field can lose dozens of them, and a line for
+    each is of no use to the reader. A short list was chosen star by star, so
+    there the name of the star is what the reader needs.
+    """
+    problems = {}
+    for star in sorted(set(star_ids[matched]) - set(star_ids[used])):
+        rows = star_ids == star
+        no_counts = np.isnan(counts[rows])
+        # A star with no counts usually has no position either.
+        problems[star] = {
+            "not measured in": n_images - rows.sum(),
+            "counts are NaN in": no_counts.sum(),
+            "more than 1.2 arcsec from its position in the list in": np.sum(
+                ~matched[rows] & ~no_counts
+            ),
+        }
+    if not problems and not n_absent:
+        return ""
+
+    def stars(number):
+        return f"  {number} star{'s' if number > 1 else ''}: "
+
+    if len(problems) <= MAX_STARS_NAMED:
+        lines = [
+            f"  star {star}: "
+            + "; ".join(
+                f"{problem} {number} of {n_images} images"
+                for problem, number in of_star.items()
+                if number > 0
+            )
+            for star, of_star in problems.items()
+        ]
+    else:
+        # A star with two things wrong is counted for both.
+        n_stars = {
+            problem: sum(of_star[problem] > 0 for of_star in problems.values())
+            for problem in next(iter(problems.values()))
+        }
+        lines = [
+            f"{stars(number)}{problem} some image"
+            for problem, number in n_stars.items()
+            if number > 0
+        ]
+    # A star of the list that is not in the photometry has no star_id here.
+    if n_absent:
+        lines.append(f"{stars(n_absent)}not in the photometry")
+    return "\n".join(
+        [
+            "Comparison stars left out of the relative flux, in every image: "
+            f"{len(problems) + n_absent} of the {n_listed} in the list",
+            *lines,
+        ]
+    )
 
 
 def calc_aij_relative_flux(
@@ -36,14 +133,8 @@ def calc_aij_relative_flux(
 
     comp_stars : '~astropy.table.Table'
         Table of comparison stars in the field. Must contain a column
-        called ``ra`` and a column called ``dec``.
-        NOTE that not all
-        of the comparison stars will necessarily be used. Stars in
-        this table are excluded from the comparison set if, in any
-        of the `star_data` for that comparison, the net counts are
-        ``NaN`` or if the angular distance between the position in
-        the `star_data` and the position in the `comp_stars` table
-        is too large.
+        called ``ra`` and a column called ``dec``. Not all of them are
+        necessarily used; see Notes.
 
     in_place : bool,  optional
         If ``True``, add new columns to input table. Otherwise, return
@@ -66,10 +157,25 @@ def calc_aij_relative_flux(
     `stellarphot.PhotometryData` or None
         The return type depends on the value of ``in_place``. If it is
         ``False``, then the new columns are returned as a separate table,
-        otherwise the columns are simply added to the input table.
+        otherwise the columns are simply added to the input table. The
+        column ``used_as_comparison`` is ``True`` in the rows of the
+        comparison stars that were used.
+
+    Warns
+    -----
+    UserWarning
+        If a comparison star in ``comp_stars`` is left out. The message names
+        each star and says why, or gives the number of stars for each reason
+        if there are more than 10 to name.
 
     Notes
     -----
+    A comparison star is left out of every image if, in any one image, it
+    is not measured, its net counts are ``NaN``, or its position is more than
+    1.2 arcsec from its position in ``comp_stars``. The comparison stars must
+    be the same in every image, because the total of their counts would
+    otherwise jump from one image to the next.
+
     The errors are computed from the ``noise_cnts`` column, which must be in
     the same units as the counts, so that ``relative_flux_error`` has no
     units.
@@ -103,6 +209,8 @@ def calc_aij_relative_flux(
 
     # Not sure this is really close enough for a good match...
     good = d2d < 1.2 * u.arcsec
+    # Before any comparison star is left out
+    matched = good.copy()
 
     if not np.any(good):
         raise RuntimeError(
@@ -162,6 +270,18 @@ def calc_aij_relative_flux(
             "time if it is missing, has NaN counts, or has a mismatched "
             "position at even one time."
         )
+
+    left_out = _left_out_message(
+        np.asarray(star_data[star_id_column]),
+        len(set(star_times)),
+        np.asarray(star_data[counts_column_name].value),
+        matched,
+        good,
+        len(comp_coords),
+        len(comp_coords) - len(set(index[matched])),
+    )
+    if left_out:
+        warnings.warn(left_out, stacklevel=2)
 
     # The noise must be in the same units as the counts so that the relative
     # flux error has no units. Photometry made by stellarphot has noise_cnts
@@ -252,6 +372,7 @@ def calc_aij_relative_flux(
     star_data["relative_flux"] = relative_flux
     star_data["relative_flux_error"] = rel_flux_error
     star_data["relative_flux_snr"] = relative_flux / rel_flux_error
+    star_data["used_as_comparison"] = good
 
     # AIJ records the total comparison counts even though that total is used
     # only for the targets, not the comparison.
@@ -285,7 +406,8 @@ def add_relative_flux_column(
     Returns
     -------
 
-    None; writes a file with the relative flux columns added.
+    None; writes a file with the relative flux columns added. Prints which
+    comparison stars of the source list were left out, if any, and why.
     """
     if verbose:
         print("Reading photometry data and source list")
@@ -299,7 +421,13 @@ def add_relative_flux_column(
     only_comp_stars = source_list[comp_bool]
     if verbose:
         print("Adding AIJ-style relative flux columns to photometry data")
-    flux_table = calc_aij_relative_flux(photometry_data, only_comp_stars)
+    # Print the warning about comparison stars that are left out. A notebook
+    # shows a warning with the same words only the first time.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        flux_table = calc_aij_relative_flux(photometry_data, only_comp_stars)
+    for warning in caught:
+        print(warning.message)
 
     flux_group = flux_table.group_by("file")
 
