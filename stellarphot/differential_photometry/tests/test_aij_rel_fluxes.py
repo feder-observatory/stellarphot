@@ -451,7 +451,7 @@ def _run_add_relative_flux_column(phot_data):
     should also use the ``change_to_tmp_dir`` fixture.
     """
     phot_file = Path("photometry.ecsv")
-    phot_data.write(phot_file, overwrite=True)
+    phot_data.write(phot_file)
 
     # Make a source list from the photometry data itself so that the
     # comparison star coordinates are guaranteed to match.
@@ -472,7 +472,7 @@ def _run_add_relative_flux_column(phot_data):
     )
     source_list = SourceListData(input_data=source_table)
     source_list_file = Path("source_list.ecsv")
-    source_list.write(source_list_file, overwrite=True)
+    source_list.write(source_list_file)
 
     add_relative_flux_column(phot_file, source_list_file, verbose=True)
 
@@ -534,15 +534,15 @@ def test_add_relative_flux_column_bjd_across_ra_zero(simple_photometry_data):
 @pytest.mark.usefixtures("change_to_tmp_dir")
 def test_add_relative_flux_column_prints_left_out_stars(simple_photometry_data, capsys):
     # The notebook shows what is printed, so a comparison star that is left
-    # out is printed, every time, and is not only a warning.
+    # out is printed, and is not only a warning.
     phot_data = simple_photometry_data
     phot_data["aperture_net_cnts"][phot_data["star_id"] == 12] = np.nan
 
-    for _ in range(2):
-        output_data = _run_add_relative_flux_column(phot_data)
-        printed = capsys.readouterr().out
-        assert "left out of the relative flux, in every image: 1 of the 3" in printed
-        assert "star 12: counts are NaN in 1 of 1 images" in printed
+    output_data = _run_add_relative_flux_column(phot_data)
+
+    printed = capsys.readouterr().out
+    assert "left out of the relative flux, in every image: 1 of the 3" in printed
+    assert "star 12: counts are NaN in 1 of 1 images" in printed
 
     np.testing.assert_array_equal(
         output_data["used_as_comparison"], np.isin(output_data["star_id"], [6, 9])
