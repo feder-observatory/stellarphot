@@ -437,10 +437,11 @@ def test_images_with_the_same_time_are_kept_apart():
     fluxes = np.array([10000.0, 20000, 30000]) * u.adu
     star_data = _photometry_table(fluxes, np.sqrt(fluxes.value) * u.electron, 2)
     # The file names are not in the order of the rows, and every star is
-    # twice as bright in the second image, so that each image must get its
-    # own total.
+    # twice as bright and three times as noisy in the second image, so that
+    # each image must get its own total and its own error.
     star_data["file"] = np.repeat(["b.fit", "a.fit"], len(fluxes))
     star_data["aperture_net_cnts"][len(fluxes) :] *= 2
+    star_data["noise_cnts"][len(fluxes) :] *= 3
     star_data["date-obs"] = star_data["date-obs"][0]
     # Stars 2 and 3 are the comparison stars.
     comp_stars = star_data[1:3]
@@ -449,6 +450,12 @@ def test_images_with_the_same_time_are_kept_apart():
 
     np.testing.assert_allclose(
         output["comparison counts"].value, np.repeat([50000, 100000], len(fluxes))
+    )
+    # The error of a total is the errors of stars 2 and 3 added in quadrature.
+    first_error = np.sqrt(20000 + 30000) / GAIN
+    np.testing.assert_allclose(
+        output["comparison error"].value,
+        np.repeat([first_error, 3 * first_error], len(fluxes)),
     )
     np.testing.assert_allclose(
         output["relative_flux"][output["star_id"] == 1], 10000 / (20000 + 30000)
