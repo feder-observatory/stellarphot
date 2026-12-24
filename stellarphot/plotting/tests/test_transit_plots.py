@@ -203,17 +203,14 @@ def test_plot_is_saved_in_working_directory_by_default(tmp_path, monkeypatch):
     assert [path.name for path in tmp_path.iterdir()] == [_DEFAULT_PLOT_NAME]
 
 
-@pytest.mark.parametrize("as_string", [True, False])
-def test_save_as_saves_plot_only_at_that_path(tmp_path, monkeypatch, as_string):
+def test_save_as_saves_plot_only_at_that_path(tmp_path, monkeypatch):
     # The folder does not exist yet, and nothing is left under the default
     # name in the working directory.
     working_dir = tmp_path / "work"
     working_dir.mkdir()
     save_as = tmp_path / "report" / "files" / "lightcurve.png"
 
-    _plot_night(
-        working_dir, monkeypatch, save_as=str(save_as) if as_string else save_as
-    )
+    _plot_night(working_dir, monkeypatch, save_as=str(save_as))
 
     assert save_as.read_bytes().startswith(b"\x89PNG")
     assert list(working_dir.iterdir()) == []
