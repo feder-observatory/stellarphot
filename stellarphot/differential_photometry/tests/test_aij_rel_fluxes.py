@@ -436,14 +436,20 @@ def test_images_with_the_same_time_are_kept_apart():
     # one must not be added to those of the other.
     fluxes = np.array([10000.0, 20000, 30000]) * u.adu
     star_data = _photometry_table(fluxes, np.sqrt(fluxes.value) * u.electron, 2)
-    star_data["file"] = np.repeat(["first.fit", "second.fit"], len(fluxes))
+    # The file names are not in the order of the rows, and every star is
+    # twice as bright in the second image, so that each image must get its
+    # own total.
+    star_data["file"] = np.repeat(["b.fit", "a.fit"], len(fluxes))
+    star_data["aperture_net_cnts"][len(fluxes) :] *= 2
     star_data["date-obs"] = star_data["date-obs"][0]
     # Stars 2 and 3 are the comparison stars.
     comp_stars = star_data[1:3]
 
     output = calc_aij_relative_flux(star_data, comp_stars, in_place=False)
 
-    np.testing.assert_allclose(output["comparison counts"].value, 20000 + 30000)
+    np.testing.assert_allclose(
+        output["comparison counts"].value, np.repeat([50000, 100000], len(fluxes))
+    )
     np.testing.assert_allclose(
         output["relative_flux"][output["star_id"] == 1], 10000 / (20000 + 30000)
     )

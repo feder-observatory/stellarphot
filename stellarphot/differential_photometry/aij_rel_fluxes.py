@@ -265,7 +265,7 @@ def calc_aij_relative_flux(
 
     # Check for comps that are only in some of the images
     _, image = _number_images(star_data)
-    ids = np.asarray(star_data[star_id_column])
+    ids = star_data[star_id_column]
     good_ids = set.intersection(*(set(ids[image == i]) for i in set(image)))
     bad_comps_missing = set(is_all_good["star_id"]) - good_ids
     bad_comps = bad_comps | bad_comps_missing
