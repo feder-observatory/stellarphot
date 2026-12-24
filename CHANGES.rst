@@ -80,6 +80,10 @@ New Features
 + The ``tess-field-images.ipynb`` notebook is now in the JupyterLab launcher,
   as "TESS field images" in the "Stellarphot 3 - analysis and tools"
   section. [#798]
++ "Calculate relative flux" now records each star's source list label in a
+  ``marker name`` column and, when the TIC info file of a TESS target is
+  chosen, writes the measurements table and aperture locations file for the
+  TESS report. [#825]
 
 Other Changes and Additions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
