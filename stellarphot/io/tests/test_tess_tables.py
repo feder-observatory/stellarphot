@@ -3,11 +3,11 @@ import numpy as np
 import pytest
 from astropy.coordinates import SkyCoord
 from astropy.table import Table
-from astropy.time import Time
 
 from stellarphot import PhotometryData
+from stellarphot.conftest import star_coord
 from stellarphot.io.aij import generate_aij_table
-from stellarphot.io.tess import TOI, TessSubmission
+from stellarphot.io.tess import TessSubmission
 from stellarphot.io.tess_tables import (
     TessTablesError,
     aperture_locations_table,
@@ -30,30 +30,6 @@ MARKER_NAMES = {
 }
 
 
-def make_toi(coord):
-    """TESS information for a target at a position, with made-up numbers."""
-    return TOI(
-        tic_id=237205154,
-        coord=coord,
-        depth_ppt=5,
-        depth_error_ppt=0.1,
-        duration=2 * u.hour,
-        duration_error=0.1 * u.hour,
-        epoch=Time(2459000, format="jd", scale="tdb"),
-        epoch_error=0.001 * u.day,
-        period=3 * u.day,
-        period_error=0.001 * u.day,
-        tess_mag=11,
-        tess_mag_error=0.01,
-    )
-
-
-def star_coord(photometry, star_id):
-    """The position of a star of the photometry."""
-    row = photometry[photometry["star_id"] == star_id][0]
-    return SkyCoord(row["ra"], row["dec"])
-
-
 def _labelled_photometry():
     """The sample photometry of two images, with relative flux and labels."""
     photometry = _photometry_with_relative_flux()
@@ -66,7 +42,9 @@ def _names(photometry, passband):
 
 
 @pytest.mark.parametrize("from_file", [True, False])
-def test_measurements_table_has_the_listed_stars(tmp_path, from_file):
+def test_measurements_table_has_the_listed_stars(tmp_path, from_file, make_toi):
+    # The measurements file has exactly the stars with a label (not star 18, but
+    # also a VSX star), for photometry in memory or read back from a file.
     photometry = _labelled_photometry()
     # A known variable star is written like any other star of the list.
     photometry["marker name"][photometry["star_id"] == 4] = "VSX"
@@ -90,6 +68,8 @@ def test_measurements_table_has_the_listed_stars(tmp_path, from_file):
 
 
 def test_aperture_locations():
+    # The columns, labels, distances and sort order of the aperture table, and
+    # NaN pixel positions for a star not measured in the first image.
     photometry = _labelled_photometry()
     photometry = photometry[photometry["marker name"] != ""]
     files = photometry["file"][np.argsort(photometry["date-obs"].jd)]
@@ -135,7 +115,9 @@ def test_aperture_locations():
         assert np.isnan(table[name][1])
 
 
-def test_each_passband_gets_its_own_files(tmp_path):
+def test_each_passband_gets_its_own_files(tmp_path, make_toi):
+    # Two passbands give two pairs of files, each holding only its own passband,
+    # with pixel positions from that passband's first image.
     photometry = _labelled_photometry()
     second = photometry["file"] == sorted(set(photometry["file"]))[1]
     photometry["passband"] = np.where(second, "SI", "SR")
@@ -168,7 +150,9 @@ def test_each_passband_gets_its_own_files(tmp_path):
         (2, 0 * u.arcsec, "is star 2, not star 1"),
     ],
 )
-def test_target_must_be_star_1(tmp_path, star, offset, message):
+def test_target_must_be_star_1(tmp_path, star, offset, message, make_toi):
+    # Nothing is written, and the reason is given, when no listed star is at the
+    # TIC position or the star there is not star 1.
     photometry = _labelled_photometry()
     coord = star_coord(photometry, star).directional_offset_by(0 * u.deg, offset)
     folder = tmp_path / "report"

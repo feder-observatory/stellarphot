@@ -8,12 +8,12 @@ from astropy.table import Table
 from astropy.time import Time
 
 from stellarphot import PhotometryData, SourceListData
+from stellarphot.conftest import star_coord
 from stellarphot.differential_photometry.aij_rel_fluxes import (
     add_relative_flux_column,
     calc_aij_relative_flux,
 )
 from stellarphot.io.tess import TESS_REPORT_FOLDER
-from stellarphot.io.tests.test_tess_tables import make_toi, star_coord
 
 # Camera gain used to build the test photometry, in electron / adu. It is
 # not 1 so that mixing up noise in electrons with noise in ADU shows up.
@@ -618,20 +618,24 @@ def test_add_relative_flux_column_records_marker_names(simple_photometry_data):
     assert not Path(TESS_REPORT_FOLDER).exists()
 
 
-def _write_tic_info(phot_data, star_id):
-    """Write a TIC info file whose target is at the position of a star."""
+def _write_tic_info(toi):
+    """Write TESS information to a TIC info file and return its path."""
     tic_info_file = Path("TIC-237205154-info.json")
-    toi = make_toi(star_coord(phot_data, star_id))
     tic_info_file.write_text(toi.model_dump_json())
     return tic_info_file
 
 
 @pytest.mark.usefixtures("change_to_tmp_dir")
-def test_add_relative_flux_column_writes_tess_files(simple_photometry_data, capsys):
+def test_add_relative_flux_column_writes_tess_files(
+    simple_photometry_data, capsys, make_toi
+):
+    # Start-to-finish check of tic_info_file: both TESS files are written beside
+    # the relative flux file, named once in the output, with target and comp columns.
     phot_data = simple_photometry_data
-    # The BJD has to be added before the TESS files are written.
+    # The input has no BJD, to show that the TESS files are written after the
+    # function adds it; the last assert checks every BJD_TDB is a finite number.
     del phot_data["bjd"]
-    tic_info_file = _write_tic_info(phot_data, 1)
+    tic_info_file = _write_tic_info(make_toi(star_coord(phot_data, 1)))
 
     _run_add_relative_flux_column(phot_data, tic_info_file=tic_info_file)
 
@@ -655,7 +659,7 @@ def test_add_relative_flux_column_writes_tess_files(simple_photometry_data, caps
     ],
 )
 def test_add_relative_flux_column_says_why_no_tess_files(
-    simple_photometry_data, problem, message, capsys
+    simple_photometry_data, problem, message, capsys, make_toi
 ):
     # The relative flux file is written even if the TESS files cannot be;
     # _run_add_relative_flux_column checks that it is there.
@@ -663,7 +667,7 @@ def test_add_relative_flux_column_says_why_no_tess_files(
         tic_info_file = Path("settings.json")
         tic_info_file.write_text('{"camera": "a camera"}')
     else:
-        tic_info_file = _write_tic_info(simple_photometry_data, 6)
+        tic_info_file = _write_tic_info(make_toi(star_coord(simple_photometry_data, 6)))
 
     _run_add_relative_flux_column(simple_photometry_data, tic_info_file=tic_info_file)
 

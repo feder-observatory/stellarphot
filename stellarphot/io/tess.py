@@ -243,6 +243,8 @@ class TessSubmission:
             The telescope code, e.g. "SRO" or "TJO". Defaults to the TESS
             telescope code of the photometry's observatory or, if there is
             none, `DEFAULT_TELESCOPE_CODE`. Spaces inside it become dashes.
+            A blank code (empty or only spaces) also gives
+            `DEFAULT_TELESCOPE_CODE`.
 
         planet : int, optional
             The planet number, e.g. 1 for ".01".
@@ -282,10 +284,10 @@ class TessSubmission:
 
         if telescope_code is None:
             observatory = photometry.observatory
-            telescope_code = (
-                observatory and observatory.TESS_telescope_code
-            ) or DEFAULT_TELESCOPE_CODE
-        telescope_code = telescope_code.strip().replace(" ", "-")
+            telescope_code = (observatory and observatory.TESS_telescope_code) or ""
+        telescope_code = (
+            telescope_code.strip().replace(" ", "-") or DEFAULT_TELESCOPE_CODE
+        )
 
         return cls(
             telescope_code=telescope_code,
