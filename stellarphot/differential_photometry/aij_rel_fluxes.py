@@ -1,10 +1,12 @@
 import warnings
+from pathlib import Path
 
 import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.table import Table
 from astropy.time import Time
+from pydantic import ValidationError
 
 from stellarphot import PhotometryData, SourceListData
 from stellarphot.utils.magnitude_transforms import _observed_field
@@ -21,6 +23,10 @@ def add_in_quadrature(array):
 
 # The most comparison stars that the warning about stars left out names.
 MAX_STARS_NAMED = 10
+
+# A star in the photometry and a star in a source list are the same star if
+# they are closer than this.
+SAME_STAR_LIMIT = 1.2 * u.arcsec
 
 
 def _number_images(photometry):
@@ -104,7 +110,7 @@ def _left_out_message(star_ids, n_images, counts, matched, used, n_listed, n_abs
         problems[star] = {
             "not measured in": n_images - rows.sum(),
             "counts are NaN in": no_counts.sum(),
-            "more than 1.2 arcsec from its position in the list in": np.sum(
+            f"more than {SAME_STAR_LIMIT} from its position in the list in": np.sum(
                 ~matched[rows] & ~no_counts
             ),
         }
@@ -210,9 +216,9 @@ def calc_aij_relative_flux(
     -----
     A comparison star is left out of every image if, in any one image, it
     is not measured, its net counts are ``NaN``, or its position is more than
-    1.2 arcsec from its position in ``comp_stars``. The comparison stars must
-    be the same in every image, because the total of their counts would
-    otherwise jump from one image to the next.
+    ``SAME_STAR_LIMIT`` from its position in ``comp_stars``. The comparison
+    stars must be the same in every image, because the total of their counts
+    would otherwise jump from one image to the next.
 
     Images are told apart by their ``date-obs`` and, if the photometry has a
     ``file`` column, their file name.
@@ -250,11 +256,11 @@ def calc_aij_relative_flux(
 
     # Check for matches of stars in star data to the stars in comp_stars
     # and eliminate as comps any stars for which the separation is bigger
-    # than 1.2 arcsec in any of the frames.
+    # than SAME_STAR_LIMIT in any of the frames.
     index, d2d, _ = star_data_coords.match_to_catalog_sky(comp_coords)
 
     # Not sure this is really close enough for a good match...
-    good = d2d < 1.2 * u.arcsec
+    good = d2d < SAME_STAR_LIMIT
     # Before any comparison star is left out
     matched = good.copy()
 
@@ -417,11 +423,75 @@ def calc_aij_relative_flux(
     return star_data
 
 
+def _marker_names(photometry, source_list):
+    """
+    Find the source list label of each row of the photometry.
+
+    Parameters
+    ----------
+    photometry : `stellarphot.PhotometryData`
+        Photometry of one or more images.
+
+    source_list : `stellarphot.SourceListData`
+        The source list, with a ``coord`` column.
+
+    Returns
+    -------
+    `numpy.ndarray` of str
+        The ``marker name`` of the star of the list at the position of each
+        row, or "" if there is none.
+    """
+    coords = SkyCoord(photometry["ra"], photometry["dec"])
+    index, distance, _ = coords.match_to_catalog_sky(source_list["coord"])
+    names = np.asarray(np.ma.filled(source_list["marker name"], "")).astype(str)[index]
+    return np.where(distance < SAME_STAR_LIMIT, names, "")
+
+
+def _write_tess_files(photometry, tic_info_file, relative_flux_file):
+    """
+    Write the TESS files, and print their names or why they were not written.
+
+    Parameters
+    ----------
+    photometry : `stellarphot.PhotometryData`
+        Photometry with the relative flux and marker name columns.
+
+    tic_info_file : str or `pathlib.Path`
+        Path to the TIC info file.
+
+    relative_flux_file : str or `pathlib.Path`
+        Path of the relative flux file. The TESS files go in a folder beside it.
+    """
+    # Imported here because stellarphot.io.aij imports this module.
+    from stellarphot.io.tess import TOI, tess_report_folder
+    from stellarphot.io.tess_tables import TessTablesError, write_tess_tables
+
+    tic_info_file = Path(tic_info_file)
+    try:
+        toi = TOI.model_validate_json(tic_info_file.read_text())
+    except ValidationError:
+        print(
+            f"The TESS files were not written. {tic_info_file.name} is not a TIC "
+            "info file, which has a name like TIC-123456789-info.json."
+        )
+        return
+
+    folder = tess_report_folder(relative_flux_file)
+    try:
+        paths = write_tess_tables(photometry, toi, folder)
+    except TessTablesError as err:
+        print(f"The TESS files were not written. {err}")
+        return
+    names = ", ".join(path.name for path in paths)
+    print(f"Wrote these files in the folder {folder}: {names}")
+
+
 def add_relative_flux_column(
     photometry_data_file,
     source_list_file,
     add_name="-relative-flux",
     verbose=False,
+    tic_info_file=None,
 ):
     """
     Add AIJ-style relative flux columns to a photometry data file.
@@ -438,11 +508,30 @@ def add_relative_flux_column(
     add_name : str,  optional
         String to add to the end of the new file name before the suffix.
 
+    verbose : bool, optional
+        If ``True``, print each step as it starts.
+
+    tic_info_file : str or `pathlib.Path`, optional
+        Path to the TIC info file of a TESS target, a
+        `stellarphot.io.tess.TOI` saved as JSON.
+
     Returns
     -------
 
     None; writes a file with the relative flux columns added. Prints which
     comparison stars of the source list were left out, if any, and why.
+
+    Notes
+    -----
+    The column ``marker name`` of the new file is the ``marker name`` in the
+    source list of the star in each row, or an empty string for a star that is
+    not in the source list. `stellarphot.PhotometryData.read` gives a masked
+    value in place of the empty string.
+
+    If ``tic_info_file`` is given, the measurements table and the aperture
+    locations file of a TESS report are also written for each passband, in the
+    folder ``TESS-report-files`` beside the new file. If they cannot be, the
+    reason is printed and the relative flux file is still written.
     """
     if verbose:
         print("Reading photometry data and source list")
@@ -463,6 +552,7 @@ def add_relative_flux_column(
         flux_table = calc_aij_relative_flux(photometry_data, only_comp_stars)
     for warning in caught:
         print(warning.message)
+    flux_table["marker name"] = _marker_names(flux_table, source_list)
 
     flux_group = flux_table.group_by("file")
 
@@ -487,3 +577,6 @@ def add_relative_flux_column(
     if verbose:
         print("Writing photometry data with relative flux columns")
     flux_group.write(output_file, overwrite=True)
+
+    if tic_info_file is not None:
+        _write_tess_files(flux_group, tic_info_file, output_file)

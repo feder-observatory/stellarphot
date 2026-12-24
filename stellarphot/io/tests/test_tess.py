@@ -7,17 +7,25 @@ import numpy as np
 import pytest
 from astropy import units as u
 from astropy.coordinates import SkyCoord
+from astropy.table import vstack
 from astropy.time import Time
 from astropy.utils.data import get_pkg_data_filename
 from requests import HTTPError, JSONDecodeError
 
+from stellarphot import PhotometryData
 from stellarphot.conftest import SERVER_DOWN_ERRORS
 from stellarphot.io.tess import (
+    DEFAULT_TELESCOPE_CODE,
+    TESS_REPORT_FOLDER,
     TOI,
     TessSubmission,
     TessTargetFile,
     tess_photometry_setup,
+    tess_report_folder,
 )
+from stellarphot.settings import Camera, Observatory
+from stellarphot.settings.constants import TEST_CAMERA_VALUES, TEST_OBSERVATORY_SETTINGS
+from stellarphot.tests.test_core import testphot_clean
 
 GOOD_HEADER = {
     "date-obs": "2022-06-04T05:44:28.010",
@@ -57,14 +65,147 @@ def test_bad_header_fails():
     assert re.search(match_str, str(e))
 
 
+def _submission():
+    return TessSubmission.from_header(GOOD_HEADER_WITH_PLANET, telescope_code="ABS")
+
+
+def _photometry(
+    dates=("2022-06-05T01:00:00", "2022-06-04T23:59:00"),
+    passbands=("SI", "SI"),
+    tess_code=None,
+):
+    """
+    PhotometryData with one row for each date and passband.
+    """
+    rows = []
+    for date, passband in zip(dates, passbands, strict=True):
+        row = testphot_clean.copy()[:1]
+        del row["passband"]
+        row["passband"] = [passband]
+        row["date-obs"] = Time([date], format="isot", scale="utc")
+        rows.append(row)
+    observatory = TEST_OBSERVATORY_SETTINGS | {"TESS_telescope_code": tess_code}
+    return PhotometryData(
+        input_data=vstack(rows),
+        observatory=Observatory(**observatory),
+        camera=Camera(**TEST_CAMERA_VALUES),
+    )
+
+
 def test_base_name():
-    tsub = TessSubmission.from_header(GOOD_HEADER_WITH_PLANET, telescope_code="ABS")
+    tsub = _submission()
     assert tsub.base_name == "TIC237205154-01_20220604_ABS_ip"
 
 
 def test_seeing_profile():
-    tsub = TessSubmission.from_header(GOOD_HEADER_WITH_PLANET, telescope_code="ABS")
+    tsub = _submission()
     assert tsub.seeing_profile == "TIC237205154-01_20220604_ABS_ip_seeing-profile.png"
+
+
+@pytest.mark.parametrize(
+    "name,ending",
+    [
+        ("measurements", "_measurements.csv"),
+        ("aperture_locations", "_measurement_apertures.csv"),
+        ("lightcurve", "_lightcurve.png"),
+    ],
+)
+def test_report_file_names(name, ending):
+    # Each report file name is the base name plus that file's ending.
+    assert getattr(_submission(), name) == "TIC237205154-01_20220604_ABS_ip" + ending
+
+
+def test_from_photometry():
+    # The TIC ID may be text, the date is that of the earliest image (the second
+    # row), the planet is 1, and an observatory with no telescope code gives the
+    # default one.
+    tsub = TessSubmission.from_photometry(_photometry(), "237205154")
+    assert tsub == TessSubmission(
+        telescope_code=DEFAULT_TELESCOPE_CODE,
+        filter="SI",
+        utc_start="20220604",
+        tic_id=237205154,
+        planet_number=1,
+    )
+
+
+@pytest.mark.parametrize(
+    "tess_code,argument,expected",
+    [
+        # No code in the observatory gives the default
+        (None, None, DEFAULT_TELESCOPE_CODE),
+        # An empty code, or one of only spaces, gives the default
+        ("", None, DEFAULT_TELESCOPE_CODE),
+        (" ", None, DEFAULT_TELESCOPE_CODE),
+        # The observatory's code is used
+        ("SRO", None, "SRO"),
+        # A space becomes a dash because the code is part of file names
+        ("tess test", None, "tess-test"),
+        # An argument wins over the observatory's code and is trimmed
+        ("SRO", " My scope 1 ", "My-scope-1"),
+        # A blank argument gives the default
+        ("SRO", " ", DEFAULT_TELESCOPE_CODE),
+    ],
+)
+def test_from_photometry_telescope_code(tess_code, argument, expected):
+    # Where the telescope code comes from.
+    tsub = TessSubmission.from_photometry(
+        _photometry(tess_code=tess_code), 237205154, telescope_code=argument
+    )
+    assert tsub.telescope_code == expected
+
+
+def test_from_photometry_without_observatory():
+    # Photometry with no observatory still gets the default telescope code.
+    photometry = _photometry()
+    photometry.observatory = None
+    tsub = TessSubmission.from_photometry(photometry, 237205154)
+    assert tsub.telescope_code == DEFAULT_TELESCOPE_CODE
+
+
+def test_from_photometry_planet_number():
+    # The planet number given goes into the file names.
+    tsub = TessSubmission.from_photometry(_photometry(), 237205154, planet=2)
+    assert tsub.base_name.startswith("TIC237205154-02_")
+
+
+def test_from_photometry_passband_picks_the_date():
+    # With two passbands, the date comes from the images in the passband asked
+    # for, not from the whole night.
+    photometry = _photometry(passbands=("SR", "SI"))
+    tsub = TessSubmission.from_photometry(photometry, 237205154, passband="SR")
+    assert tsub.filter == "SR"
+    assert tsub.utc_start == "20220605"
+
+
+def test_from_photometry_two_passbands_needs_passband():
+    # Two passbands and no passband given is an error that lists the passbands.
+    photometry = _photometry(passbands=("SR", "SI"))
+    with pytest.raises(ValueError, match="SI, SR"):
+        TessSubmission.from_photometry(photometry, 237205154)
+
+
+def test_from_photometry_unknown_passband():
+    # Asking for a missing passband is an error that lists the ones there are.
+    with pytest.raises(ValueError, match="'B'.*SI"):
+        TessSubmission.from_photometry(_photometry(), 237205154, passband="B")
+
+
+def test_from_photometry_read_from_file(tmp_path):
+    # Photometry read from a file gives the same names, including the
+    # observatory's telescope code.
+    path = tmp_path / "photometry.ecsv"
+    _photometry(tess_code="SRO").write(path)
+    tsub = TessSubmission.from_photometry(PhotometryData.read(path), 237205154)
+    assert tsub.base_name == "TIC237205154-01_20220604_SRO_SI"
+
+
+def test_tess_report_folder(tmp_path):
+    # The folder is beside the photometry file, whose path may be text, and is
+    # not created.
+    folder = tess_report_folder(str(tmp_path / "photometry.ecsv"))
+    assert folder == tmp_path / TESS_REPORT_FOLDER
+    assert not folder.exists()
 
 
 def test_valid_method():

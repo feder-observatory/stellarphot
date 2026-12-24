@@ -3,6 +3,7 @@
 import os
 import urllib.error
 
+import astropy.units as u
 import matplotlib
 import matplotlib.pyplot as plt
 import pytest
@@ -10,10 +11,12 @@ import requests
 from astropy.coordinates import SkyCoord
 from astropy.coordinates.name_resolve import NameResolveError
 from astropy.table import Table
+from astropy.time import Time
 from astropy.utils.data import get_pkg_data_filename
 from pytest_astropy_header.display import PYTEST_HEADER_MODULES, TESTED_VERSIONS
 
 from stellarphot import PhotometryData
+from stellarphot.io.tess import TOI
 
 # Errors that indicate one of the external services the remote-data tests
 # depend on (ExoFOP, MAST, the Louisville GAIA aperture service) is down or
@@ -181,6 +184,42 @@ def tess_tic_expected_values():
         tic_id=236158940,
         expected_coords=SkyCoord(ra=313.41953739, dec=34.35164717, unit="degree"),
     )
+
+
+def star_coord(photometry, star_id):
+    """The position of a star of the photometry."""
+    row = photometry[photometry["star_id"] == star_id][0]
+    return SkyCoord(row["ra"], row["dec"])
+
+
+@pytest.fixture
+def make_toi():
+    """
+    Function that makes TESS information for a target, with made-up numbers.
+
+    Returns
+    -------
+    callable
+        Takes the position of the target and returns a `~stellarphot.io.tess.TOI`.
+    """
+
+    def _make_toi(coord):
+        return TOI(
+            tic_id=237205154,
+            coord=coord,
+            depth_ppt=5,
+            depth_error_ppt=0.1,
+            duration=2 * u.hour,
+            duration_error=0.1 * u.hour,
+            epoch=Time(2459000, format="jd", scale="tdb"),
+            epoch_error=0.001 * u.day,
+            period=3 * u.day,
+            period_error=0.001 * u.day,
+            tess_mag=11,
+            tess_mag_error=0.01,
+        )
+
+    return _make_toi
 
 
 @pytest.fixture
