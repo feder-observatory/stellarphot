@@ -29,6 +29,10 @@ __all__ = ["ReportProblem", "TessReport"]
 # The star in the photometry nearest the TIC position must be closer than
 # this to count as the target.
 TARGET_LIMIT = 3 * u.arcsec
+# The seeing profile must be centered within this fraction of the aperture
+# radius of where the photometry measured the target. Both are centroids of the
+# same star, so they normally agree to well under a pixel.
+CENTER_LIMIT = 0.5
 
 
 class ReportProblem(Exception):
@@ -209,13 +213,23 @@ class TessReport:
         Raises
         ------
         ReportProblem
-            If no star can be centered at the position of the target.
+            If no star can be centered at the position of the target, or if the
+            centering ends up on another star.
         """
-        x, y = WCS(self.header).world_to_pixel(self.toi.coord)
+        radius, inner, outer, x, y = (
+            self.target_row[name].value
+            for name in (
+                "aperture",
+                "annulus_inner",
+                "annulus_outer",
+                "xcenter",
+                "ycenter",
+            )
+        )
         try:
             profile = CenterAndProfile(
                 self.data.astype(float),
-                (float(x), float(y)),
+                (x, y),
                 profile_radius=60,
                 centering_cutout_size=20,
             )
@@ -224,11 +238,16 @@ class TessReport:
                 f"No star could be centered at the position of TIC {self.toi.tic_id} "
                 f"on this image ({err}). Try another image of the night."
             ) from err
+        distance = np.hypot(profile.center[0] - x, profile.center[1] - y)
+        if distance > CENTER_LIMIT * radius:
+            raise ReportProblem(
+                f"The seeing profile was not made, because it came out centered "
+                f"{distance:.1f} pixels from where your photometry measured TIC "
+                f"{self.toi.tic_id}. There is probably a brighter star next to the "
+                "target. Try another image of the night, one with sharper stars if "
+                "you can."
+            )
 
-        radius, inner, outer = (
-            self.target_row[name].value
-            for name in ("aperture", "annulus_inner", "annulus_outer")
-        )
         r_exact, counts = profile.pixel_values_in_profile
         fig = seeing_plot(
             r_exact,

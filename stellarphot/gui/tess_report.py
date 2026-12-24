@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import ipywidgets as ipw
+from astropy.coordinates import SkyCoord
 from astropy.visualization import ZScaleInterval
 from IPython.display import display
 
@@ -34,9 +35,6 @@ class FieldImages:
     box : `ipywidgets.VBox`
         The viewer and the buttons.
 
-    showing : str
-        The view on screen, "field" or "field-zoom".
-
     viewer : `stellarphot.gui.ComparisonViewer`
         The viewer.
 
@@ -57,6 +55,9 @@ class FieldImages:
             report.source_list().write(source_list_path)
             self.viewer = ComparisonViewer()
             self.viewer.show_source_list(image_path, source_list_path, north_up=True)
+        # The viewer takes the first TESS target in the source list as the target.
+        target = report.target_row
+        self.viewer.target_coord = SkyCoord(target["ra"], target["dec"])
         self.viewer.iw.set_cuts(ZScaleInterval())
         # Scrolling down the page to the buttons with the mouse over the image
         # would zoom it and change the picture that is saved.
@@ -72,33 +73,29 @@ class FieldImages:
         self.zoom_button = button("Show zoomed-in view", self.show_zoom)
         self.save_button = button("Save this view", self.save, button_style="success")
         self.message = ipw.HTML()
-        buttons = ipw.HBox([self.whole_button, self.zoom_button, self.save_button])
-        self.box = ipw.VBox([self.viewer.box, buttons, self.message])
+        self._buttons = [self.whole_button, self.zoom_button, self.save_button]
+        self.box = ipw.VBox([self.viewer.box, ipw.HBox(self._buttons), self.message])
         self.show_whole()
 
-    @property
-    def _path(self):
-        """The file the view on screen is saved in."""
-        names = self.report.names
-        return self.report.folder / (
-            names.field_image if self.showing == "field" else names.field_image_zoom
-        )
+    def _showing(self, name):
+        self._path = self.report.folder / name
+        self.message.value = f"<b>Save this view</b> writes {name}."
 
-    def _showing(self, view):
-        self.showing = view
-        self.message.value = f"<b>Save this view</b> writes {self._path.name}."
+    def _enable(self, enabled):
+        for button in self._buttons:
+            button.disabled = not enabled
 
     def show_whole(self):
         """Show the whole field, with the star names."""
         self.viewer.tess_field_view()
-        self._showing("field")
+        self._showing(self.report.names.field_image)
 
     def show_zoom(self):
         """Show the zoomed-in view, with the aperture of the target."""
         self.viewer.tess_field_zoom_view(
             aperture_radius=self.report.target_row["aperture"]
         )
-        self._showing("field-zoom")
+        self._showing(self.report.names.field_image_zoom)
 
     def save(self):
         """
@@ -108,7 +105,9 @@ class FieldImages:
         -----
         The viewer's own save has the browser download the picture. This has
         the browser send it back here instead, so that it can go in the report
-        folder. The file is written a moment after this returns.
+        folder. The file is written a moment after this returns. The buttons are
+        off until then, so that a picture cannot end up in the file of the other
+        view.
         """
         path = self._path
 
@@ -116,12 +115,14 @@ class FieldImages:
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(data)
             self.message.value = f"Wrote <b>{path.name}</b>."
+            self._enable(True)
 
-        self.message.value = f"Saving {path.name}..."
-        figure = self.viewer.iw._astro_im._figure
-        # A save that never finished blocks the next one, so clear it first.
-        figure._upload_png_callback = None
-        figure.get_png_data(write_png)
+        self._enable(False)
+        self.message.value = (
+            f"Saving {path.name}... If nothing has happened after a minute, "
+            "run this cell again."
+        )
+        self.viewer.iw._astro_im._figure.get_png_data(write_png)
 
 
 def files_table(report):

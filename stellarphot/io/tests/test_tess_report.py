@@ -34,6 +34,9 @@ def labeled_photometry():
     """The sample photometry, with relative flux and source list labels."""
     photometry = _photometry_with_relative_flux()
     photometry["marker name"] = [MARKERS[star] for star in photometry["star_id"]]
+    # Star 1 is where write_image puts the star.
+    for name in ("xcenter", "ycenter"):
+        photometry[name][photometry["star_id"] == 1] = 100 * u.pixel
     return photometry
 
 
@@ -62,6 +65,17 @@ def write_tic_info(coord, path):
     path.write_text(toi.model_dump_json())
 
 
+def fake_star(x_star, sigma=STAR_SIGMA):
+    """The pixel values of a star at (``x_star``, 100) with a height of 1."""
+    y, x = np.mgrid[:200, :200]
+    return np.exp(-((x - x_star) ** 2 + (y - 100) ** 2) / (2 * sigma**2))
+
+
+def fake_sky():
+    """The pixel values of a noisy sky."""
+    return np.random.default_rng(seed=1).normal(100, 10, size=(200, 200))
+
+
 def write_image(coord, date_obs, path):
     """
     Write a 200 x 200 pixel image, 0.5 arcsec per pixel, with a single star.
@@ -74,9 +88,7 @@ def write_image(coord, date_obs, path):
     # FITS pixel numbers start at 1.
     wcs.wcs.crpix = [101, 101]
     wcs.wcs.cdelt = [-0.5 / 3600, 0.5 / 3600]
-    y, x = np.mgrid[:200, :200]
-    distance_squared = (x - 100) ** 2 + (y - 100) ** 2
-    data = 10_000 * np.exp(-distance_squared / (2 * STAR_SIGMA**2))
+    data = 10_000 * fake_star(100)
     header = wcs.to_header()
     header["BUNIT"] = "adu"
     header["DATE-OBS"] = date_obs
@@ -210,9 +222,26 @@ def test_make_seeing_profile(photometry, tmp_path, mocker):
 
 def test_make_seeing_profile_no_star(photometry, tmp_path):
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
-    report.data = np.random.default_rng(seed=1).normal(size=(200, 200))
+    report.data = fake_sky()
     with pytest.raises(ReportProblem, match="No star could be centered"):
         report.make_seeing_profile()
+
+
+def test_make_seeing_profile_drifts_to_neighbor(photometry, tmp_path):
+    # A brighter neighbor 8 pixels away pulls the centering off the target.
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+    report.data = 3000 * fake_star(100, 2.5) + 9000 * fake_star(108, 2.5) + fake_sky()
+    with pytest.raises(ReportProblem, match="brighter star"):
+        report.make_seeing_profile()
+    assert not report.folder.exists()
+
+
+def test_make_seeing_profile_starts_at_measured_position(photometry, tmp_path):
+    # The star is not where the WCS puts it, but is where it was measured.
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+    report.data = 3000 * fake_star(100) + fake_sky()
+    report.header["CRPIX1"] += 30
+    assert report.make_seeing_profile().exists()
 
 
 def test_files(photometry, tmp_path):
