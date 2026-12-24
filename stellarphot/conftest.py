@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import pytest
 import requests
 from astropy.coordinates import SkyCoord
+from astropy.coordinates.name_resolve import NameResolveError
 from astropy.table import Table
 from astropy.utils.data import get_pkg_data_filename
 from pytest_astropy_header.display import PYTEST_HEADER_MODULES, TESTED_VERSIONS
@@ -180,6 +181,29 @@ def tess_tic_expected_values():
         tic_id=236158940,
         expected_coords=SkyCoord(ra=313.41953739, dec=34.35164717, unit="degree"),
     )
+
+
+@pytest.fixture
+def fixed_name_lookup(mocker):
+    # Replace the online lookup in SkyCoord.from_name with fixed positions, so
+    # that a test does not depend on the Sesame service being up (#815). As
+    # with the real lookup, any other name raises NameResolveError. WASP-10 is
+    # under each spelling the tests use.
+    wasp_10 = SkyCoord(348.99291924, 31.46286002, unit="deg")
+    positions = {
+        "WASP-10": wasp_10,
+        "wasp 10": wasp_10,
+        "wasp 10 b": wasp_10,
+        "TIC 402828941": SkyCoord(305.45862498, 19.43593327, unit="deg"),
+    }
+
+    def from_name(name):
+        try:
+            return positions[name]
+        except KeyError:
+            raise NameResolveError(f"No fixed position for {name!r}") from None
+
+    mocker.patch.object(SkyCoord, "from_name", side_effect=from_name)
 
 
 @pytest.fixture

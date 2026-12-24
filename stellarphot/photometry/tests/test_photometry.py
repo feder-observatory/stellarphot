@@ -256,7 +256,10 @@ class TestAperturePhotometry:
             angle = 2 * np.pi / (num_files - 1) * i
             rad = 50
             dx, dy = rad * np.cos(angle), rad * np.sin(angle)
-            fake_images.append(shift_FakeCCDImage(fake_images[0], dx, dy))
+            # The first image was made with SEED itself.
+            fake_images.append(
+                shift_FakeCCDImage(fake_images[0], dx, dy, seed=SEED + i + 1)
+            )
 
         filters = ["U", "B", "V", "R", "I"]
         for i in range(num_files):

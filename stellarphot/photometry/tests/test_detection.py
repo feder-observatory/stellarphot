@@ -95,6 +95,22 @@ def test_compute_fwhm_profile_with_no_data_in_the_profile():
     assert np.isfinite(fwhm_x[1:]).all() and np.isfinite(fwhm_y[1:]).all()
 
 
+@pytest.mark.parametrize("seed", [746, 1318, 1643])
+def test_compute_fwhm_of_blank_noise_does_not_warn(seed):
+    # Regression test for #816: a star-width fit to noise with no star in it
+    # can divide by zero while working out the uncertainty of the width. The
+    # seeds are ones for which that happens; the test suite turns the warning
+    # into an error.
+    image = np.random.default_rng(seed).normal(0, 1, (36, 36))
+    sources = QTable({"xcenter": [17.46], "ycenter": [17.47]})
+
+    fwhm_x, fwhm_y = compute_fwhm(
+        image, sources, fwhm_estimate=7.0644, sky_per_pix_avg=0
+    )
+
+    assert np.isfinite(fwhm_x).all() and np.isfinite(fwhm_y).all()
+
+
 def test_compute_fwhm_peak_memory_is_small_compared_to_image():
     # Regression test: compute_fwhm used to subtract the per-source sky from
     # the whole image before taking the cutout, so every source allocated a

@@ -407,6 +407,9 @@ Bug Fixes
 + The transit plot's legend now puts brackets only around the model parameters
   that were held fixed in the fit; before, a/R* and the depth were never
   bracketed and Tc always was. The inclination is added to the legend. [#809]
++ With photutils 3, photometry no longer shows a divide-by-zero
+  ``RuntimeWarning`` when a star width is fit to a patch of sky with no star
+  in it. The widths themselves are unchanged. [#820]
 
 2.1.2 (2026-07-19)
 -------------------

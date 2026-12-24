@@ -204,13 +204,25 @@ def compute_fwhm(
 
                 # fit_fwhm masks non-finite values itself, but pass the mask
                 # anyway since it may also contain the input image's mask.
-                fit = fit_fwhm(
-                    cutout.data,
-                    xypos=cutout_xy,
-                    fwhm=fwhm_estimate,
-                    fit_shape=fit_shape,
-                    mask=mask,
-                )
+                with warnings.catch_warnings():
+                    # On a cutout with no star in it, astropy's fitter can
+                    # divide by zero in the uncertainty of the width, which
+                    # is not used here, and then warns about the infinities
+                    # that gives too. photutils 3 no longer hides these
+                    # warnings; see #816.
+                    warnings.filterwarnings(
+                        "ignore",
+                        message="(divide by zero|invalid value|overflow) encountered",
+                        category=RuntimeWarning,
+                        module=r"astropy\.modeling\.fitting",
+                    )
+                    fit = fit_fwhm(
+                        cutout.data,
+                        xypos=cutout_xy,
+                        fwhm=fwhm_estimate,
+                        fit_shape=fit_shape,
+                        mask=mask,
+                    )
                 fit = fit[0]
 
                 fwhm_x.append(fit)  # gaussian_sigma_to_fwhm * fit.x_stddev_1)

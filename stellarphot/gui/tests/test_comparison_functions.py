@@ -2214,6 +2214,7 @@ def test_fixed_file_can_be_chosen_again(existing_list_viewer, tmp_path):
 
 
 @pytest.mark.remote_data
+@pytest.mark.usefixtures("fixed_name_lookup")
 def test_loading_second_image_succeeds(tmp_path):
     # Regression test for #384
 
@@ -2259,6 +2260,7 @@ def test_loading_second_image_succeeds(tmp_path):
 
 @pytest.mark.remote_data
 @pytest.mark.parametrize("tic_id", [402828941, 367710318])
+@pytest.mark.usefixtures("fixed_name_lookup")
 def test_loading_input_source_list(tmp_path, tic_id):
     # Test that we can load a source list from a file
     comparison_widget = _viewer_in_mode("generate")
