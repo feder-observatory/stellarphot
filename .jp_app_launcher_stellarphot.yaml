@@ -84,9 +84,9 @@
   type: notebook
   catalog: Stellarphot 3 - analysis and tools
 
-- title: TESS field images
-  description: Make the field images for a TESS submission
-  source: ../stellarphot/tess-field-images.ipynb
+- title: TESS report files
+  description: Finish and check the files for a TESS report
+  source: ../stellarphot/tess-report-files.ipynb
   icon: ../stellarphot/stellarphot-logo.svg
   cwd: not_used
   type: notebook
