@@ -430,6 +430,15 @@ def test_comp_stars_missing_at_one_time_raises_error():
         calc_aij_relative_flux(input_table, comp_star, in_place=False)
 
 
+def test_photometry_in_a_plain_table_raises_error():
+    # A plain table carries its units as labels only, so the calculation used
+    # to stop part way through with an error about units.
+    _, _, input_table, comp_star = _raw_photometry_table()
+
+    with pytest.raises(TypeError, match="must be a PhotometryData, not a Table"):
+        calc_aij_relative_flux(Table(input_table), comp_star, in_place=False)
+
+
 def test_images_with_the_same_time_are_kept_apart():
     # Two images can carry the same time, for example stacks in two filters.
     # They are told apart by their file names, so the comparison counts of

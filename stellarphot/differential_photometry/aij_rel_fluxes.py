@@ -194,6 +194,11 @@ def calc_aij_relative_flux(
         column ``used_as_comparison`` is ``True`` in the rows of the
         comparison stars that were used.
 
+    Raises
+    ------
+    TypeError
+        If ``star_data`` is not a `stellarphot.PhotometryData`.
+
     Warns
     -----
     UserWarning
@@ -216,6 +221,11 @@ def calc_aij_relative_flux(
     the same units as the counts, so that ``relative_flux_error`` has no
     units.
     """
+    if not isinstance(star_data, PhotometryData):
+        raise TypeError(
+            f"star_data must be a PhotometryData, not a {type(star_data).__name__}. "
+            "Read the photometry file with PhotometryData.read."
+        )
 
     # Match comparison star list to instrumental magnitude information
     if star_data["ra"].unit is None:
