@@ -23,6 +23,41 @@ def add_in_quadrature(array):
 MAX_STARS_NAMED = 10
 
 
+def _number_images(photometry):
+    """
+    Tell the images of a photometry table apart.
+
+    Parameters
+    ----------
+    photometry : `stellarphot.PhotometryData`
+        Photometry of one or more images.
+
+    Returns
+    -------
+    first_row : `numpy.ndarray` of int
+        The first row of each image, with the images in order of time.
+
+    image : `numpy.ndarray` of int
+        The image of each row of the photometry, as an index into
+        ``first_row``.
+
+    Notes
+    -----
+    Two rows are from the same image if their ``date-obs`` and their ``file``
+    are the same. The time is not enough: stacked images in different filters
+    can carry the same time, and their measurements would be mixed together.
+    Photometry with no ``file`` column is told apart by time alone.
+    """
+    time = Time(photometry["date-obs"])
+    keys = [time.jd1, time.jd2]
+    if "file" in photometry.colnames:
+        keys.append(np.asarray(photometry["file"]).astype(str))
+    _, first_row, image = np.unique(
+        np.rec.fromarrays(keys), return_index=True, return_inverse=True
+    )
+    return first_row, image
+
+
 def _left_out_message(star_ids, n_images, counts, matched, used, n_listed, n_absent):
     """
     Say which comparison stars of the list were left out, and why.
@@ -176,6 +211,9 @@ def calc_aij_relative_flux(
     be the same in every image, because the total of their counts would
     otherwise jump from one image to the next.
 
+    Images are told apart by their ``date-obs`` and, if the photometry has a
+    ``file`` column, their file name.
+
     The errors are computed from the ``noise_cnts`` column, which must be in
     the same units as the counts, so that ``relative_flux_error`` has no
     units.
@@ -228,11 +266,12 @@ def calc_aij_relative_flux(
     bad_comps = set(is_all_good["star_id"][~is_all_good["good"]])
 
     # Check for comps that are only in some of the images
-    # Make a small table with just star IDs and date-obs
+    # Make a small table with just star IDs and the image of each row
+    _, image = _number_images(star_data)
     check_for_missing = Table(
-        data=[star_data[star_id_column], star_data["date-obs"]],
-        names=["star_id", "date-obs"],
-    ).group_by("date-obs")
+        data=[star_data[star_id_column], image],
+        names=["star_id", "image"],
+    ).group_by("image")
     star_id_sets = check_for_missing.groups.aggregate(set)["star_id"]
     good_ids = set.intersection(*star_id_sets)
     bad_comps_missing = set(is_all_good["star_id"]) - good_ids
@@ -260,9 +299,7 @@ def calc_aij_relative_flux(
     # any one time is excluded as a comparison star at every time, so this
     # also catches the case in which every comparison star has been
     # excluded.
-    star_times = np.asarray(star_data["date-obs"].value)
-    times_with_comps = set(star_times[good])
-    if set(star_times) - times_with_comps:
+    if set(image) - set(image[good]):
         raise RuntimeError(
             "There are one or more times in the photometry data at which "
             "none of the comparison stars has valid data, so relative flux "
@@ -273,7 +310,7 @@ def calc_aij_relative_flux(
 
     left_out = _left_out_message(
         np.asarray(star_data[star_id_column]),
-        len(set(star_times)),
+        len(set(image)),
         np.asarray(star_data[counts_column_name].value),
         matched,
         good,
@@ -290,20 +327,21 @@ def calc_aij_relative_flux(
     error_column_name = "noise_cnts"
     # Calculate comp star counts for each time
 
-    # Make a small table with just counts, errors and time for all of the comparison
-    # stars.
+    # Make a small table with just counts, errors and image for all of the
+    # comparison stars.
 
-    comp_fluxes = star_data["date-obs", counts_column_name, error_column_name][good]
+    comp_fluxes = star_data[counts_column_name, error_column_name][good]
     # Convert comp_fluxes to a regular Table, not a QTable, to work around
     # https://github.com/astropy/astropy/issues/10944
     # in which it was reported that QTable columns with units cannot be aggregated.
 
     comp_fluxes = Table(comp_fluxes)
+    comp_fluxes["image"] = image[good]
 
     # Check whether any of the columns are masked, but with no masked values,
     # and convert to regular column...eventually
 
-    comp_fluxes = comp_fluxes.group_by("date-obs")
+    comp_fluxes = comp_fluxes.group_by("image")
     comp_totals = comp_fluxes.groups.aggregate(np.sum)[counts_column_name]
     # Count the comparison stars in each image by counting the rows in each
     # group. Counting nonzero fluxes would be wrong here -- exactly zero net
@@ -330,14 +368,14 @@ def calc_aij_relative_flux(
 
     # Convert comp_fluxes back to a QTable and redo groups
     comp_fluxes = QTable(comp_fluxes)
-    comp_fluxes = comp_fluxes.group_by("date-obs")
+    comp_fluxes = comp_fluxes.group_by("image")
     # This seems a little hacky; there must be a better way
-    for date_obs, comp_total, comp_error in zip(
+    for image_key, comp_total, comp_error in zip(
         comp_fluxes.groups.keys, comp_totals, comp_errors, strict=True
     ):
-        this_time = star_data["date-obs"] == date_obs[0]
-        comp_total_vector[this_time] *= comp_total
-        comp_error_vector[this_time] = comp_error * comp_fluxes[error_column_name].unit
+        this_image = image == image_key[0]
+        comp_total_vector[this_image] *= comp_total
+        comp_error_vector[this_image] = comp_error * comp_fluxes[error_column_name].unit
 
     # A comparison star is excluded from its own comparison ensemble: its
     # flux is removed from the comparison total (via flux_offset) and its

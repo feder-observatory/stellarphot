@@ -430,6 +430,25 @@ def test_comp_stars_missing_at_one_time_raises_error():
         calc_aij_relative_flux(input_table, comp_star, in_place=False)
 
 
+def test_images_with_the_same_time_are_kept_apart():
+    # Two images can carry the same time, for example stacks in two filters.
+    # They are told apart by their file names, so the comparison counts of
+    # one must not be added to those of the other.
+    fluxes = np.array([10000.0, 20000, 30000]) * u.adu
+    star_data = _photometry_table(fluxes, np.sqrt(fluxes.value) * u.electron, 2)
+    star_data["file"] = np.repeat(["first.fit", "second.fit"], len(fluxes))
+    star_data["date-obs"] = star_data["date-obs"][0]
+    # Stars 2 and 3 are the comparison stars.
+    comp_stars = star_data[1:3]
+
+    output = calc_aij_relative_flux(star_data, comp_stars, in_place=False)
+
+    np.testing.assert_allclose(output["comparison counts"].value, 20000 + 30000)
+    np.testing.assert_allclose(
+        output["relative_flux"][output["star_id"] == 1], 10000 / (20000 + 30000)
+    )
+
+
 def _run_add_relative_flux_column(phot_data):
     """
     Run `add_relative_flux_column` on photometry data and read the result.

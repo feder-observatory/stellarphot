@@ -201,6 +201,18 @@ def test_generate_aij_table_comparison_stars_are_the_recorded_ones():
     ]
 
 
+def test_generate_aij_table_images_with_the_same_time():
+    # Two images can carry the same time, for example stacks in two filters.
+    # Each must still get its own row.
+    photometry = _photometry_with_relative_flux()
+    photometry["date-obs"] = photometry["date-obs"][0]
+
+    aij_table = generate_aij_table(photometry)
+
+    assert len(aij_table) == 2
+    check_aij_columns(aij_table, photometry)
+
+
 def test_generate_aij_table_star_missing_from_an_image():
     # A star with no row for an image has NaN there; the other stars and the
     # values that belong to the image are not disturbed.
