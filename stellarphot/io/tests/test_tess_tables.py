@@ -43,8 +43,8 @@ def _names(photometry, passband):
 
 @pytest.mark.parametrize("from_file", [True, False])
 def test_measurements_table_has_the_listed_stars(tmp_path, from_file, make_toi):
-    # The measurements file has exactly the stars with a label (not star 18, but
-    # also a VSX star), for photometry in memory or read back from a file.
+    # The measurements file has exactly the stars with a label (so not star 18),
+    # for photometry in memory or read back from a file.
     photometry = _labelled_photometry()
     # A known variable star is written like any other star of the list.
     photometry["marker name"][photometry["star_id"] == 4] = "VSX"
@@ -117,7 +117,7 @@ def test_aperture_locations():
 
 def test_each_passband_gets_its_own_files(tmp_path, make_toi):
     # Two passbands give two pairs of files, each holding only its own passband,
-    # with pixel positions from that passband's first image.
+    # with pixel positions from that passband's own image.
     photometry = _labelled_photometry()
     second = photometry["file"] == sorted(set(photometry["file"]))[1]
     photometry["passband"] = np.where(second, "SI", "SR")
@@ -133,7 +133,7 @@ def test_each_passband_gets_its_own_files(tmp_path, make_toi):
     ]
     for path, passband in ((paths[0], "SI"), (paths[2], "SR")):
         assert list(Table.read(path)["FILTER"]) == [passband]
-    # The positions are from the first image of each passband.
+    # The positions are from each passband's own image.
     for path, rows in ((paths[1], second), (paths[3], ~second)):
         star_1 = photometry[rows & (photometry["star_id"] == 1)]
         np.testing.assert_allclose(

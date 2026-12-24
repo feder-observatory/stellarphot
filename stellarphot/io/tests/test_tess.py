@@ -116,9 +116,9 @@ def test_report_file_names(name, ending):
 
 
 def test_from_photometry():
-    # The TIC ID may be text, the date is that of the earliest image, the planet
-    # is 1, and an observatory with no telescope code gives the default one.
-    # The earliest image is the second row
+    # The TIC ID may be text, the date is that of the earliest image (the second
+    # row), the planet is 1, and an observatory with no telescope code gives the
+    # default one.
     tsub = TessSubmission.from_photometry(_photometry(), "237205154")
     assert tsub == TessSubmission(
         telescope_code=DEFAULT_TELESCOPE_CODE,
@@ -134,16 +134,15 @@ def test_from_photometry():
     [
         # No code in the observatory gives the default
         (None, None, DEFAULT_TELESCOPE_CODE),
-        # An empty code gives the default
+        # An empty code, or one of only spaces, gives the default
         ("", None, DEFAULT_TELESCOPE_CODE),
+        (" ", None, DEFAULT_TELESCOPE_CODE),
         # The observatory's code is used
         ("SRO", None, "SRO"),
         # A space becomes a dash because the code is part of file names
         ("tess test", None, "tess-test"),
         # An argument wins over the observatory's code and is trimmed
         ("SRO", " My scope 1 ", "My-scope-1"),
-        # A code of only spaces gives the default
-        (" ", None, DEFAULT_TELESCOPE_CODE),
         # A blank argument gives the default
         ("SRO", " ", DEFAULT_TELESCOPE_CODE),
     ],
@@ -171,8 +170,8 @@ def test_from_photometry_planet_number():
 
 
 def test_from_photometry_passband_picks_the_date():
-    # With two passbands, the date is that of the first image in the passband
-    # asked for, not of the whole night.
+    # With two passbands, the date comes from the images in the passband asked
+    # for, not from the whole night.
     photometry = _photometry(passbands=("SR", "SI"))
     tsub = TessSubmission.from_photometry(photometry, 237205154, passband="SR")
     assert tsub.filter == "SR"

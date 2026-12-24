@@ -630,7 +630,8 @@ def test_add_relative_flux_column_writes_tess_files(
     simple_photometry_data, capsys, make_toi
 ):
     # Start-to-finish check of tic_info_file: both TESS files are written beside
-    # the relative flux file, named once in the output, with target and comp columns.
+    # the relative flux file and named together on one line of the output, and the
+    # measurements file has target and comparison columns.
     phot_data = simple_photometry_data
     # The input has no BJD, to show that the TESS files are written after the
     # function adds it; the last assert checks every BJD_TDB is a finite number.
