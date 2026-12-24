@@ -159,14 +159,25 @@ def test_relative_flux_calculation(
 
     np.testing.assert_allclose(output_flux, all_expected_flux)
     np.testing.assert_allclose(output_error, all_expected_error)
+    # Stars 2, 3 and 4 are the comparison stars.
+    np.testing.assert_array_equal(
+        output_table["used_as_comparison"], output_table["star_id"] != 1
+    )
     if in_place:
         assert "relative_flux" in input_table.colnames
     else:
         assert "relative_flux" not in input_table.colnames
 
 
-@pytest.mark.parametrize("bad_thing", ["RA", "NaN", "missing"])
-def test_bad_comp_star(bad_thing):
+@pytest.mark.parametrize(
+    "bad_thing, reason",
+    [
+        ("RA", "more than 1.2 arcsec from its position in the list in 1 of 10 images"),
+        ("NaN", "counts are NaN in 1 of 10 images"),
+        ("missing", "not measured in 1 of 10 images"),
+    ],
+)
+def test_bad_comp_star(bad_thing, reason):
     expected_flux, expected_error, input_table, comp_star = _raw_photometry_table()
     # We'll do modify the "bad" property for the last star in the last
     # image.
@@ -189,7 +200,21 @@ def test_bad_comp_star(bad_thing):
     elif bad_thing == "missing":
         input_table.remove_row(-1)
 
-    output_table = calc_aij_relative_flux(input_table, comp_star, in_place=False)
+    # The star is left out of every image. That must not happen silently:
+    # there is one warning that names the star and gives only what is wrong
+    # with it, and a column that says which stars were used.
+    with pytest.warns(UserWarning) as warned:
+        output_table = calc_aij_relative_flux(input_table, comp_star, in_place=False)
+
+    assert len(warned) == 1
+    assert str(warned[0].message).splitlines() == [
+        "Comparison stars left out of the relative flux, in every image: "
+        "1 of the 3 in the list",
+        f"  star 4: {reason}",
+    ]
+    np.testing.assert_array_equal(
+        output_table["used_as_comparison"], np.isin(output_table["star_id"], [2, 3])
+    )
 
     old_total_flux = comp_star["aperture_net_cnts"].sum()
     new_flux = old_total_flux - last_one["aperture_net_cnts"]
@@ -214,6 +239,61 @@ def test_bad_comp_star(bad_thing):
         new_expected_flux[:-comparison_start],
         output_table["relative_flux"][comparison_start:],
     )
+
+
+def test_many_left_out_comp_stars_are_counted_not_named():
+    # A line for each of dozens of stars is of no use to the reader, so above
+    # 10 stars the warning gives the number of stars for each reason.
+    n_stars = 14
+    fluxes = np.arange(1, n_stars + 1) * 10000.0 * u.adu
+    input_table = _photometry_table(fluxes, np.sqrt(fluxes.value) * u.electron, 2)
+    # Every star but the first is in the list. The first entry is moved a
+    # degree north, to be a star that is not in the photometry.
+    comp_star = Table(input_table["ra", "dec"][:n_stars], copy=True)
+    comp_star["dec"][0] += 1
+
+    # In the second image stars 4 to 12 have no counts and stars 13 and 14
+    # are not measured.
+    second_image = np.arange(len(input_table)) >= n_stars
+    star_id = input_table["star_id"]
+    input_table["aperture_net_cnts"][second_image & (star_id >= 4)] = np.nan
+    input_table.remove_rows(np.flatnonzero(second_image & (star_id >= 13)))
+
+    with pytest.warns(UserWarning) as warned:
+        output = calc_aij_relative_flux(input_table, comp_star, in_place=False)
+
+    assert len(warned) == 1
+    assert str(warned[0].message).splitlines() == [
+        "Comparison stars left out of the relative flux, in every image: "
+        "12 of the 14 in the list",
+        "  2 stars: not measured in some image",
+        "  9 stars: counts are NaN in some image",
+        "  1 star: not in the photometry",
+    ]
+    np.testing.assert_array_equal(
+        output["used_as_comparison"], np.isin(output["star_id"], [2, 3])
+    )
+
+
+def test_comp_star_not_in_photometry_is_reported():
+    # A comparison star of the list that is not in the photometry at all
+    # cannot be named by its star_id, but it is counted in the warning.
+    _, _, input_table, comp_star = _raw_photometry_table()
+    # One more star in the list, a degree from the first.
+    ra = comp_star["ra"].to_value(u.degree)
+    dec = comp_star["dec"].to_value(u.degree)
+    comp_star = Table({"ra": [*ra, ra[0] + 1], "dec": [*dec, dec[0]]})
+
+    with pytest.warns(UserWarning) as warned:
+        output = calc_aij_relative_flux(input_table, comp_star, in_place=False)
+
+    assert len(warned) == 1
+    assert str(warned[0].message).splitlines() == [
+        "Comparison stars left out of the relative flux, in every image: "
+        "1 of the 4 in the list",
+        "  1 star: not in the photometry",
+    ]
+    np.testing.assert_array_equal(output["used_as_comparison"], output["star_id"] != 1)
 
 
 def test_comp_star_error_uses_self_excluded_ensemble():
@@ -350,6 +430,47 @@ def test_comp_stars_missing_at_one_time_raises_error():
         calc_aij_relative_flux(input_table, comp_star, in_place=False)
 
 
+def test_photometry_in_a_plain_table_raises_error():
+    # A plain table carries its units as labels only, so the calculation used
+    # to stop part way through with an error about units.
+    _, _, input_table, comp_star = _raw_photometry_table()
+
+    with pytest.raises(TypeError, match="must be a PhotometryData, not a Table"):
+        calc_aij_relative_flux(Table(input_table), comp_star, in_place=False)
+
+
+def test_images_with_the_same_time_are_kept_apart():
+    # Two images can carry the same time, for example stacks in two filters.
+    # They are told apart by their file names, so the comparison counts of
+    # one must not be added to those of the other.
+    fluxes = np.array([10000.0, 20000, 30000]) * u.adu
+    star_data = _photometry_table(fluxes, np.sqrt(fluxes.value) * u.electron, 2)
+    # The file names are not in the order of the rows, and every star is
+    # twice as bright and three times as noisy in the second image, so that
+    # each image must get its own total and its own error.
+    star_data["file"] = np.repeat(["b.fit", "a.fit"], len(fluxes))
+    star_data["aperture_net_cnts"][len(fluxes) :] *= 2
+    star_data["noise_cnts"][len(fluxes) :] *= 3
+    star_data["date-obs"] = star_data["date-obs"][0]
+    # Stars 2 and 3 are the comparison stars.
+    comp_stars = star_data[1:3]
+
+    output = calc_aij_relative_flux(star_data, comp_stars, in_place=False)
+
+    np.testing.assert_allclose(
+        output["comparison counts"].value, np.repeat([50000, 100000], len(fluxes))
+    )
+    # The error of a total is the errors of stars 2 and 3 added in quadrature.
+    first_error = np.sqrt(20000 + 30000) / GAIN
+    np.testing.assert_allclose(
+        output["comparison error"].value,
+        np.repeat([first_error, 3 * first_error], len(fluxes)),
+    )
+    np.testing.assert_allclose(
+        output["relative_flux"][output["star_id"] == 1], 10000 / (20000 + 30000)
+    )
+
+
 def _run_add_relative_flux_column(phot_data):
     """
     Run `add_relative_flux_column` on photometry data and read the result.
@@ -374,8 +495,7 @@ def _run_add_relative_flux_column(phot_data):
     phot_data.write(phot_file)
 
     # Make a source list from the photometry data itself so that the
-    # comparison star coordinates are guaranteed to match. Use all but the
-    # first star as comparison stars.
+    # comparison star coordinates are guaranteed to match.
     comp_ids = sorted(set(phot_data["star_id"]))[1:]
     marker_name = [
         "APASS comparison" if star_id in comp_ids else "TESS Target"
@@ -399,7 +519,6 @@ def _run_add_relative_flux_column(phot_data):
 
     output_file = Path("photometry-relative-flux.ecsv")
     assert output_file.exists()
-
     return PhotometryData.read(output_file)
 
 
@@ -450,4 +569,22 @@ def test_add_relative_flux_column_bjd_across_ra_zero(simple_photometry_data):
     # travel times are within a few seconds of the one for the center.
     np.testing.assert_allclose(
         (output_data["bjd"].jd - expected_bjd) * 86400, 0, atol=5
+    )
+
+
+@pytest.mark.usefixtures("change_to_tmp_dir")
+def test_add_relative_flux_column_prints_left_out_stars(simple_photometry_data, capsys):
+    # The notebook shows what is printed, so a comparison star that is left
+    # out is printed, and is not only a warning.
+    phot_data = simple_photometry_data
+    phot_data["aperture_net_cnts"][phot_data["star_id"] == 12] = np.nan
+
+    output_data = _run_add_relative_flux_column(phot_data)
+
+    printed = capsys.readouterr().out
+    assert "left out of the relative flux, in every image: 1 of the 3" in printed
+    assert "star 12: counts are NaN in 1 of 1 images" in printed
+
+    np.testing.assert_array_equal(
+        output_data["used_as_comparison"], np.isin(output_data["star_id"], [6, 9])
     )

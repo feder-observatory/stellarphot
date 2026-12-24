@@ -3,8 +3,11 @@ from pathlib import Path
 
 import astropy.units as u
 import numpy as np
-from astropy.coordinates import SkyCoord
 from astropy.table import Table
+from astropy.time import Time
+from astropy.utils.masked import Masked
+
+from stellarphot.differential_photometry.aij_rel_fluxes import _number_images
 
 __all__ = [
     "ApertureAIJ",
@@ -385,36 +388,43 @@ class ApertureFileAIJ:
         return apAIJ
 
 
-def _is_comp(star_coord, comp_table, match_limit=2 * u.arcsec):
-    idx, d2d, _ = star_coord.match_to_catalog_sky(comp_table["coord"])
-    # match_to_catalog_sky always returns the nearest entry, however far
-    # away it is. Only trust the match if it is within match_limit;
-    # otherwise this star is not in the comparison table at all, so it
-    # is not a comparison star.
-    if d2d > match_limit:
-        return False
-    return "comparison" in comp_table["marker name"][idx]
-
-
-def generate_aij_table(table_name, comparison_table):
+def _plain_values(column):
     """
-    Generate an AIJ table from a stellarphot table and a comparison table.
+    The values of a table column as a plain array: times as Julian dates,
+    quantities without their unit, and NaN in place of a missing number.
+    """
+    if isinstance(column, Time):
+        column = column.jd
+    if isinstance(column, u.Quantity):
+        column = column.value
+    if isinstance(column, Masked):
+        column = column.filled(np.nan)
+    values = np.ma.asarray(column)
+    if values.dtype.kind in "US":
+        return np.asarray(values)
+    return np.ma.filled(values.astype(float), np.nan)
+
+
+def generate_aij_table(table_name):
+    """
+    Generate an AIJ table from a stellarphot table.
 
     Parameters
     ----------
 
-    table_name : `astropy.table.Table`
-        Table of stellarphot photometry.
-
-    comparison_table : `astropy.table.Table`
-        Table of comparison star photometry.
+    table_name : `stellarphot.PhotometryData`
+        Photometry that has had the relative flux added to it by
+        `stellarphot.differential_photometry.calc_aij_relative_flux`.
 
     Returns
     -------
 
     base_table : `astropy.table.Table`
-        Table of photometry in AIJ format. Its first column, ``Label``,
-        holds the time of each observation.
+        Table of photometry in AIJ format, with one row for each image. Its
+        first column, ``Label``, holds the time of each observation. The
+        columns of a star end in ``_C`` and its ``star_id`` if it was used as
+        a comparison star for the relative flux (the ``used_as_comparison``
+        column of the photometry), and in ``_T`` and its ``star_id`` otherwise.
 
     Notes
     -----
@@ -424,23 +434,35 @@ def generate_aij_table(table_name, comparison_table):
     hours, minutes and seconds, so a time like ``2024-01-01T01:02:03`` in an
     ordinary column makes it give up on the whole table. A first column
     named ``Label`` is read as the name of each row and is not converted.
+
+    AstroImageJ needs a value for every star in every image, so a star that
+    has no row for an image gets NaN there. The values that belong to an
+    image and not to a star, like the airmass and the total counts of the
+    comparison stars (``tot_C_cnts``), are taken from the lowest-numbered star
+    measured in that image. The BJD (``BJD_TDB``) is the same for every star if
+    the relative flux step added it; it differs slightly from star to star if
+    it was calculated for the position of each star.
+
+    The positions ``X(FITS)`` and ``Y(FITS)`` are FITS pixel numbers, which
+    start at 1, so they are 1 more than ``xcenter`` and ``ycenter``.
     """
     info_columns = {
-        "date-obs": "Label",
         "airmass": "AIRMASS",
-        "BJD": "BJD_MOBS",
+        "bjd": "BJD_TDB",
         "exposure": "EXPOSURE",
-        "filter": "FILTER",
+        "passband": "FILTER",
         "aperture": "Source_Radius",
         "annulus_inner": "Sky_Rad(min)",
         "annulus_outer": "Sky_Rad(max)",
+        "comparison counts": "tot_C_cnts",
+        "comparison error": "tot_C_err",
     }
     by_source_columns = {
-        "xcenter": "X(IJ)",
-        "ycenter": "Y(IJ)",
-        "aperture_net_counts": "Source-Sky",
+        "xcenter": "X(FITS)",
+        "ycenter": "Y(FITS)",
+        "aperture_net_cnts": "Source-Sky",
         "aperture_area": "N_Src_Pixels",
-        "noise-aij": "Source_Error",
+        "noise_cnts": "Source_Error",
         "snr": "Source_SNR",
         "sky_per_pix_avg": "Sky/Pixel",
         "annulus_area": "N_Sky_Pixels",
@@ -450,35 +472,36 @@ def generate_aij_table(table_name, comparison_table):
         "relative_flux": "rel_flux",
         "relative_flux_error": "rel_flux_err",
         "relative_flux_snr": "rel_flux_SNR",
-        "comparison counts": "tot_C_cnts",
-        "comparison error": "tot_C_err",
     }
-    by_star = table_name.group_by("star_id")
-    base_table = by_star.groups[0][list(info_columns.keys())]
-    for star_id, sub_table in zip(by_star.groups.keys, by_star.groups, strict=True):
-        star_co = SkyCoord(
-            ra=sub_table["RA"][0], dec=sub_table["Dec"][0], unit="degree"
-        )
+    star_ids, star_index = np.unique(table_name["star_id"], return_inverse=True)
+    first_row, time_index = _number_images(table_name)
+    times = Time(table_name["date-obs"][first_row]).isot
+    # The row of the photometry that holds each star in each image, or -1.
+    row = np.full((len(times), len(star_ids)), -1)
+    row[time_index, star_index] = np.arange(len(table_name))
+    measured = row >= 0
+    first_in_image = row[np.arange(len(times)), measured.argmax(axis=1)]
+    first_of_star = row[measured.argmax(axis=0), np.arange(len(star_ids))]
 
-        if _is_comp(star_co, comparison_table):
-            char = "C"
-        else:
-            char = "T"
+    is_comp = np.asarray(table_name["used_as_comparison"], dtype=bool)[first_of_star]
 
-        new_table = sub_table[list(by_source_columns.keys())]  #  + ['BJD']
-
-        for old_col, new_col in by_source_columns.items():
-            new_column_name = new_col + f"_{char}{star_id[0]}"
-            new_table.rename_column(old_col, new_column_name)
-        # Add individual columns to the existing table instead of hstack
-        # Turns out hstack is super slow.
-        for new_col in new_table.colnames:
-            base_table[new_col] = new_table[new_col]
-
+    # Collect the columns and make the table at the end; adding them to a
+    # table one at a time is slow.
+    columns = {"Label": times}
     for old_col, new_col in info_columns.items():
-        base_table.rename_column(old_col, new_col)
+        columns[new_col] = _plain_values(table_name[old_col])[first_in_image]
+    values = {col: _plain_values(table_name[col]) for col in by_source_columns}
+    # FITS pixel numbers start at 1 and stellarphot's at 0.
+    for col in ("xcenter", "ycenter"):
+        values[col] = values[col] + 1
+    for star, (star_id, comp) in enumerate(zip(star_ids, is_comp, strict=True)):
+        char = "C" if comp else "T"
+        for old_col, new_col in by_source_columns.items():
+            columns[f"{new_col}_{char}{star_id}"] = np.where(
+                measured[:, star], values[old_col][row[:, star]], np.nan
+            )
 
-    return base_table
+    return Table(columns)
 
 
 def parse_aij_table(table_name):

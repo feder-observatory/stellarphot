@@ -3,6 +3,8 @@ from astropy.coordinates import SkyCoord
 from astropy.table import Table
 from astropy.utils.data import get_pkg_data_filename
 
+from stellarphot import PhotometryData
+from stellarphot.differential_photometry import calc_aij_relative_flux
 from stellarphot.io.aij import ApertureAIJ, ApertureFileAIJ, generate_aij_table
 
 
@@ -86,135 +88,151 @@ def test_aperture_creation_from_table():
     assert ref_apertures == ap_aij
 
 
-def _make_photometry_table(star_ids, ras, decs):
-    # Build a minimal photometry table with the columns that
-    # generate_aij_table expects, with one row per star.
-    n_stars = len(star_ids)
-    phot_table = Table(
-        {
-            "star_id": star_ids,
-            "RA": ras,
-            "Dec": decs,
-            "date-obs": ["2024-01-01T01:02:03.456"] * n_stars,
-            "airmass": [1.2] * n_stars,
-            "BJD": [2460310.54] * n_stars,
-            "exposure": [30.0] * n_stars,
-            "filter": ["ip"] * n_stars,
-            "aperture": [10.0] * n_stars,
-            "annulus_inner": [15.0] * n_stars,
-            "annulus_outer": [25.0] * n_stars,
-            "xcenter": [100.0] * n_stars,
-            "ycenter": [200.0] * n_stars,
-            "aperture_net_counts": [10000.0] * n_stars,
-            "aperture_area": [314.0] * n_stars,
-            "noise-aij": [100.0] * n_stars,
-            "snr": [100.0] * n_stars,
-            "sky_per_pix_avg": [10.0] * n_stars,
-            "annulus_area": [1256.0] * n_stars,
-            "fwhm_x": [5.0] * n_stars,
-            "fwhm_y": [5.0] * n_stars,
-            "width": [5.0] * n_stars,
-            "relative_flux": [0.5] * n_stars,
-            "relative_flux_error": [0.01] * n_stars,
-            "relative_flux_snr": [50.0] * n_stars,
-            "comparison counts": [20000.0] * n_stars,
-            "comparison error": [140.0] * n_stars,
-        }
+def _photometry_with_relative_flux():
+    # The package's sample photometry: stars 1, 2, 4, 6, 9, 12, 15 and 18 in
+    # two images, with stars 6, 9 and 12 as the comparison stars.
+    photometry = PhotometryData.read(
+        get_pkg_data_filename(
+            "tests/data/test_photometry_data.ecsv", package="stellarphot"
+        )
     )
-    return phot_table
+    first_image = photometry[photometry["file"] == photometry["file"][0]]
+    comps = first_image[np.isin(first_image["star_id"], [6, 9, 12])]
+    return calc_aij_relative_flux(photometry, comps, in_place=False)
 
 
-def _make_comparison_table(ras, decs, marker_names):
-    comp_table = Table(
-        {
-            "coord": SkyCoord(ra=ras, dec=decs, unit="degree"),
-            "marker name": marker_names,
-        }
-    )
-    return comp_table
+# The name generate_aij_table gives to each column of the photometry.
+IMAGE_COLUMNS = {
+    "airmass": "AIRMASS",
+    "bjd": "BJD_TDB",
+    "exposure": "EXPOSURE",
+    "passband": "FILTER",
+    "aperture": "Source_Radius",
+    "annulus_inner": "Sky_Rad(min)",
+    "annulus_outer": "Sky_Rad(max)",
+    "comparison counts": "tot_C_cnts",
+    "comparison error": "tot_C_err",
+}
+STAR_COLUMNS = {
+    "xcenter": "X(FITS)",
+    "ycenter": "Y(FITS)",
+    "aperture_net_cnts": "Source-Sky",
+    "aperture_area": "N_Src_Pixels",
+    "noise_cnts": "Source_Error",
+    "snr": "Source_SNR",
+    "sky_per_pix_avg": "Sky/Pixel",
+    "annulus_area": "N_Sky_Pixels",
+    "fwhm_x": "X-Width",
+    "fwhm_y": "Y-Width",
+    "width": "Width",
+    "relative_flux": "rel_flux",
+    "relative_flux_error": "rel_flux_err",
+    "relative_flux_snr": "rel_flux_SNR",
+}
 
 
-def test_generate_aij_table_mixed_target_and_comps():
-    # A comparison table that contains both the target and the
-    # comparison stars, each with the appropriate marker name, should
-    # lead to the target getting "_T" columns and the comparison stars
-    # getting "_C" columns.
-    target_ra, target_dec = 50.0, 45.0
-    comp_ras = [10.0, 10.02]
-    comp_decs = [45.0, 45.01]
-
-    phot_table = _make_photometry_table(
-        star_ids=[1, 2, 3],
-        ras=[target_ra] + comp_ras,
-        decs=[target_dec] + comp_decs,
-    )
-    comparison_table = _make_comparison_table(
-        ras=[target_ra] + comp_ras,
-        decs=[target_dec] + comp_decs,
-        marker_names=["TESS Targets", "APASS comparison", "APASS comparison"],
-    )
-
-    aij_table = generate_aij_table(phot_table, comparison_table)
-
-    assert "rel_flux_T1" in aij_table.colnames
-    assert "rel_flux_C2" in aij_table.colnames
-    assert "rel_flux_C3" in aij_table.colnames
+def check_aij_columns(aij_table, photometry):
+    """Compare every column for each image, star 1 and star 9 with the photometry."""
+    # The values for an image come from its lowest-numbered star, star 1.
+    for star, suffix, names in (
+        (1, "", IMAGE_COLUMNS),
+        (1, "_T1", STAR_COLUMNS),
+        (9, "_C9", STAR_COLUMNS),
+    ):
+        rows = photometry[photometry["star_id"] == star]
+        for old_name, new_name in names.items():
+            expected = rows[old_name].jd if old_name == "bjd" else rows[old_name].value
+            if old_name in ("xcenter", "ycenter"):
+                # FITS pixel numbers start at 1 and stellarphot's at 0.
+                expected = expected + 1
+            np.testing.assert_array_equal(
+                aij_table[new_name + suffix], expected, err_msg=new_name + suffix
+            )
 
 
-def test_generate_aij_table_target_not_in_comparison_table():
-    # Regression test for #595 -- when the comparison table contains
-    # only comparison stars, a target far from every comparison star
-    # was matched to its nearest comparison star, however far away,
-    # and mislabeled as a comparison star. The result was an AIJ table
-    # with no "_T" columns at all.
-    target_ra, target_dec = 50.0, 45.0
-    comp_ras = [10.0, 10.02]
-    comp_decs = [45.0, 45.01]
+def test_generate_aij_table_from_photometry_data(tmp_path):
+    # The table must be made from photometry as stellarphot writes it today,
+    # whose columns are times, quantities and masked values.
+    photometry = _photometry_with_relative_flux()
 
-    phot_table = _make_photometry_table(
-        star_ids=[1, 2, 3],
-        ras=[target_ra] + comp_ras,
-        decs=[target_dec] + comp_decs,
-    )
-    # The comparison table contains only the comparison stars, tens of
-    # degrees away from the target.
-    comparison_table = _make_comparison_table(
-        ras=comp_ras,
-        decs=comp_decs,
-        marker_names=["APASS comparison", "APASS comparison"],
-    )
+    aij_table = generate_aij_table(photometry)
 
-    aij_table = generate_aij_table(phot_table, comparison_table)
-
-    # The target must be labeled as a target, not a comparison star...
-    assert "rel_flux_T1" in aij_table.colnames
-    assert "rel_flux_C1" not in aij_table.colnames
-
-    # ...and the comparison stars should still be labeled as comparisons.
-    assert "rel_flux_C2" in aij_table.colnames
-    assert "rel_flux_C3" in aij_table.colnames
-
-
-def test_generate_aij_table_observation_times_are_row_labels():
-    # AstroImageJ refuses to open a table that has ISO timestamps in an
-    # ordinary column: it takes any value containing a colon to be
-    # hours:minutes:seconds and fails to turn "2024-01-01T01" into a number.
-    # It does not try to convert the column named "Label", which it reads
-    # as the name of each row, so the observation times must be in a column
-    # with that name and it must come first.
-    phot_table = _make_photometry_table(
-        star_ids=[1, 2],
-        ras=[50.0, 10.0],
-        decs=[45.0, 45.0],
-    )
-    comparison_table = _make_comparison_table(
-        ras=[10.0],
-        decs=[45.0],
-        marker_names=["APASS comparison"],
-    )
-
-    aij_table = generate_aij_table(phot_table, comparison_table)
-
+    target = photometry[photometry["star_id"] == 1]
+    # AstroImageJ cannot open a table with times in any column but this one,
+    # which must be first.
     assert aij_table.colnames[0] == "Label"
-    assert list(aij_table["Label"]) == ["2024-01-01T01:02:03.456"]
-    assert "DATE_OBS" not in aij_table.colnames
+    assert list(aij_table["Label"]) == list(target["date-obs"].isot)
+    check_aij_columns(aij_table, photometry)
+    # Only stars 6, 9 and 12 were used as comparison stars.
+    star_ids = [1, 2, 4, 6, 9, 12, 15, 18]
+    assert [name for name in aij_table.colnames if name.startswith("X(FITS)")] == [
+        f"X(FITS)_{'C' if star in (6, 9, 12) else 'T'}{star}" for star in star_ids
+    ]
+
+    # The total counts of the comparison stars belong to the image, not a star.
+    assert [name for name in aij_table.colnames if name.startswith("tot_C")] == [
+        "tot_C_cnts",
+        "tot_C_err",
+    ]
+
+    # It is written as a plain file of numbers, apart from the times and the
+    # filter, with every missing value written as nan.
+    aij_table.write(tmp_path / "measurements.csv")
+    read_back = Table.read(tmp_path / "measurements.csv")
+    text_columns = [n for n in read_back.colnames if read_back[n].dtype.kind != "f"]
+    assert text_columns == ["Label", "FILTER"]
+    assert not read_back.masked
+
+
+def test_generate_aij_table_comparison_stars_are_the_recorded_ones():
+    # The comparison stars are the ones the photometry says were used for the
+    # relative flux, whatever a source list says about them.
+    photometry = _photometry_with_relative_flux()
+    photometry["used_as_comparison"] = np.isin(photometry["star_id"], [6, 9])
+
+    aij_table = generate_aij_table(photometry)
+
+    assert [name for name in aij_table.colnames if name.startswith("rel_flux_T")] == [
+        f"rel_flux_T{star}" for star in (1, 2, 4, 12, 15, 18)
+    ]
+    assert [name for name in aij_table.colnames if name.startswith("rel_flux_C")] == [
+        "rel_flux_C6",
+        "rel_flux_C9",
+    ]
+
+
+def test_generate_aij_table_images_with_the_same_time():
+    # Two images can carry the same time, for example stacks in two filters.
+    # Each must still get its own row.
+    photometry = _photometry_with_relative_flux()
+    photometry["date-obs"] = photometry["date-obs"][0]
+
+    aij_table = generate_aij_table(photometry)
+
+    check_aij_columns(aij_table, photometry)
+
+
+def test_generate_aij_table_star_missing_from_an_image():
+    # A star with no row for an image has NaN there; the other stars and the
+    # values that belong to the image are not disturbed.
+    photometry = _photometry_with_relative_flux()
+    complete = generate_aij_table(photometry)
+    second_image = photometry["file"] == photometry["file"][-1]
+    missing = second_image & np.isin(photometry["star_id"], [1, 9])
+
+    aij_table = generate_aij_table(photometry[~missing])
+
+    assert aij_table.colnames == complete.colnames
+    for name in complete.colnames:
+        if name.endswith(("_T1", "_C9")):
+            np.testing.assert_array_equal(aij_table[name][0], complete[name][0])
+            assert np.isnan(aij_table[name][1])
+        elif name == "BJD_TDB":
+            # Each star has its own BJD; with star 1 gone the image's comes
+            # from star 2.
+            star_2 = photometry[photometry["star_id"] == 2]
+            np.testing.assert_array_equal(
+                aij_table[name], [complete[name][0], star_2["bjd"].jd[1]]
+            )
+        else:
+            np.testing.assert_array_equal(aij_table[name], complete[name])
