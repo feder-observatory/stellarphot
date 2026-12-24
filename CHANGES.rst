@@ -236,6 +236,9 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
++ ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
+  instead of raising ``AttributeError``, and raises a clear ``ValueError``
+  when the frame size is unknown. [#812]
 + ``seeing_plot()`` no longer raises a ``ValidationError`` when called without
   ``photometry_settings``; the fallback settings it builds now use the ``gap``
   and ``annulus_width`` fields, and the annulus radii are unchanged. [#667]
