@@ -394,6 +394,13 @@ Bug Fixes
 + ``generate_aij_table`` now puts the observation times in a ``Label`` column
   instead of ``DATE_OBS``, so AstroImageJ can open a file written from the
   table. [#799]
++ ``generate_aij_table`` now reads photometry as stellarphot writes it today;
+  it failed with a ``KeyError`` before. Its columns have AstroImageJ's names
+  (``BJD_TDB``, ``X(FITS)``, ``Y(FITS)``). [#814]
++ ``calc_aij_relative_flux`` now warns when it leaves comparison stars out and
+  records those it used in a ``used_as_comparison`` column.
+  ``generate_aij_table`` reads that column and no longer takes a comparison
+  table, so it needs a relative flux file made by this version. [#814]
 + The comparison-star viewer no longer puts variable or comparison stars within
   100 pixels of an image edge in a source list. The photometry could not
   measure them, which left gaps in the star numbers. [#802]
