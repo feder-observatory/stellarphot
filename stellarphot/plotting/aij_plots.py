@@ -18,8 +18,8 @@ def seeing_plot(
     figure=None,
 ):
     """
-    Show a seeing plot for data from an image with radius on the x axis and
-    counts (ADU) on the y axis.
+    Show a seeing plot, with radius on the x axis and sky-subtracted counts
+    divided by their peak on the y axis.
 
     Parameters
     ----------
@@ -27,13 +27,14 @@ def seeing_plot(
         the distance of each pixel from the object of interest
 
     raw_counts : array
-        the counts of each pixel
+        the sky-subtracted counts of each pixel, divided by the peak of the
+        radial profile
 
     binned_radius : array
         pixels grouped by distance from object of interest
 
     binned_counts : array
-        average counts of each group of pixels
+        average of each group of pixels, scaled like ``raw_counts``
 
     HWHM : number
         half width half max, 1/2 * FWHM
@@ -117,7 +118,7 @@ def seeing_plot(
 
     # label axis
     ax.set_xlabel("Radius (pixels)")
-    ax.set_ylabel("ADU")
+    ax.set_ylabel("Sky-subtracted counts / peak")
 
     # draw vertical line at the radius and label it
     ax.vlines(radius, -0.2, binned_counts[0], color="red")

@@ -5,6 +5,7 @@ from astropy.table import QTable, Table
 from astropy.time import Time
 
 from stellarphot import PhotometryData, SourceListData
+from stellarphot.utils.magnitude_transforms import _observed_field
 
 __all__ = ["add_in_quadrature", "calc_aij_relative_flux", "add_relative_flux_column"]
 
@@ -310,9 +311,10 @@ def add_relative_flux_column(
         bjds = []
 
         for group in flux_group.groups:
-            mean_ra = group["ra"].mean()
-            mean_dec = group["dec"].mean()
-            group.add_bjd_col(bjd_coordinates=SkyCoord(mean_ra, mean_dec))
+            # A plain mean of the RAs is on the wrong side of the sky when the
+            # field contains RA 0, which puts the BJD off by minutes.
+            center, _ = _observed_field(group["ra"], group["dec"])
+            group.add_bjd_col(bjd_coordinates=center)
             bjds.extend(group["bjd"].jd)
 
         # Each (ephemeral) group had a BJD, this adds the column to the

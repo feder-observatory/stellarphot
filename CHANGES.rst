@@ -410,6 +410,12 @@ Bug Fixes
 + With photutils 3, photometry no longer shows a divide-by-zero
   ``RuntimeWarning`` when a star width is fit to a patch of sky with no star
   in it. The widths themselves are unchanged. [#820]
++ ``add_relative_flux_column`` no longer puts the ``bjd`` column off by up to
+  about 17 minutes for a field that contains RA 0h, where averaging the RAs
+  gave a point on the wrong side of the sky. Relative flux files for such a
+  field stay wrong until the relative flux step is run again. [#819]
++ The y axis of the seeing profile is now labeled ``Sky-subtracted counts /
+  peak``, which is what is drawn, instead of ``ADU``. [#819]
 
 2.1.2 (2026-07-19)
 -------------------
