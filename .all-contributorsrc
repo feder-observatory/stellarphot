@@ -274,6 +274,15 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "nobody-fullstack",
+      "name": "Nobody Nobody",
+      "avatar_url": "https://avatars.githubusercontent.com/u/189031655?v=4",
+      "profile": "https://nobody-fullstack.codeberg.page/",
+      "contributions": [
+        "code"
+      ]
     }
   ],
   "commitType": "docs",
