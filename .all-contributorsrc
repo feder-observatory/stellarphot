@@ -61,7 +61,8 @@
       "profile": "https://github.com/madelyn914",
       "contributions": [
         "ideas",
-        "userTesting"
+        "userTesting",
+        "code"
       ]
     },
     {
@@ -101,7 +102,8 @@
       "profile": "https://github.com/WatsonEmily11",
       "contributions": [
         "bug",
-        "userTesting"
+        "userTesting",
+        "code"
       ]
     },
     {
@@ -197,6 +199,80 @@
       "contributions": [
         "code",
         "userTesting"
+      ]
+    },
+    {
+      "login": "aneugart",
+      "name": "aneugart",
+      "avatar_url": "https://avatars.githubusercontent.com/u/91359376?v=4",
+      "profile": "https://github.com/aneugart",
+      "contributions": [
+        "code",
+        "infra"
+      ]
+    },
+    {
+      "login": "anuragpaul602-netizen",
+      "name": "Anurag Paul",
+      "avatar_url": "https://avatars.githubusercontent.com/u/231525521?v=4",
+      "profile": "https://anuragpaul602-netizen.github.io/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "jmichelsen",
+      "name": "Jesse Michelsen",
+      "avatar_url": "https://avatars.githubusercontent.com/u/913779?v=4",
+      "profile": "http://jessemichelsen.com/",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "camxx44",
+      "name": "Camilla Bonini",
+      "avatar_url": "https://avatars.githubusercontent.com/u/238358132?v=4",
+      "profile": "https://github.com/camxx44",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "melanieclarke",
+      "name": "Melanie Clarke",
+      "avatar_url": "https://avatars.githubusercontent.com/u/2838388?v=4",
+      "profile": "https://github.com/melanieclarke",
+      "contributions": [
+        "bug",
+        "ideas"
+      ]
+    },
+    {
+      "login": "gunner4565",
+      "name": "gunner4565",
+      "avatar_url": "https://avatars.githubusercontent.com/u/222142874?v=4",
+      "profile": "https://github.com/gunner4565",
+      "contributions": [
+        "bug"
+      ]
+    },
+    {
+      "login": "ACBlock",
+      "name": "Andrew Block",
+      "avatar_url": "https://avatars.githubusercontent.com/u/19144783?v=4",
+      "profile": "https://github.com/ACBlock",
+      "contributions": [
+        "code"
+      ]
+    },
+    {
+      "login": "aadlander",
+      "name": "Erin Aadland",
+      "avatar_url": "https://avatars.githubusercontent.com/u/10949453?v=4",
+      "profile": "https://github.com/aadlander",
+      "contributions": [
+        "code"
       ]
     }
   ],
