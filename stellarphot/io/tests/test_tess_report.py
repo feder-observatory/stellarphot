@@ -237,10 +237,12 @@ def test_make_seeing_profile(photometry, tmp_path, mocker):
 
 def test_make_seeing_profile_no_star(photometry, tmp_path):
     # The image is only sky, as when clouds hide the target. The student should
-    # be told to try another image, not be shown the centering code's error.
+    # get a message that says no star was found and to try another image, not
+    # a traceback from the centering code.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     report.data = fake_sky()
-    with pytest.raises(ReportProblem, match="No star could be centered"):
+    message = r"(?s)No star could be centered.*Try another image"
+    with pytest.raises(ReportProblem, match=message):
         report.make_seeing_profile()
 
 
