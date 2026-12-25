@@ -67,19 +67,20 @@ New Features
   ``color_est`` column to ``transform_to_catalog()`` as the new
   ``color_fallback_column`` to calibrate stars the catalog has no color for;
   the "Calibrate magnitudes" notebook does this. [#754]
-+ New notebook ``tess-field-images.ipynb`` makes the field image, and the
-  optional zoomed-in field image, that TESS follow-up submissions need when
-  the event is on the target. The comparison-star viewer's field views now
-  draw north and east arrows, the full view shows the star labels, the
-  zoomed view can draw the target's aperture, and ``show_source_list()``
-  loads an image with an existing source list. [#797]
++ New notebook ``tess-report-files.ipynb`` makes the seeing profile, the field
+  image and the zoomed-in field image for a TESS report, and lists which of
+  the six report files are still missing. [#797, #826]
++ The comparison-star viewer's field views now draw north and east arrows, the
+  full view shows the star labels, the zoomed view can draw the target's
+  aperture, and ``show_source_list()`` loads an image with an existing source
+  list. [#797]
 + New function ``stellarphot.utils.north_up_east_left()`` turns an image and
   its WCS so that north is as close to up, and east to left, as quarter turns
   and a mirror flip allow. The TESS field images are made this way, through
   ``show_source_list(..., north_up=True)``. [#797]
-+ The ``tess-field-images.ipynb`` notebook is now in the JupyterLab launcher,
-  as "TESS field images" in the "Stellarphot 3 - analysis and tools"
-  section. [#798]
++ The ``tess-report-files.ipynb`` notebook is in the JupyterLab launcher, as
+  "TESS report files" in the "Stellarphot 3 - analysis and tools" section.
+  [#798, #826]
 + "Calculate relative flux" now records each star's source list label in a
   ``marker name`` column and, when the TIC info file of a TESS target is
   chosen, writes the measurements table and aperture locations file for the
