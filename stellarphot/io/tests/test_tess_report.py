@@ -119,6 +119,9 @@ def photometry():
 
 
 def test_from_files(photometry, tmp_path):
+    # Files that belong together should be accepted, and give the right target,
+    # folder and file names. A mistake here would be in every file of the report.
+    #
     # The paths are strings, which is what a file chooser gives.
     report = TessReport.from_files(*map(str, write_inputs(photometry, tmp_path)))
 
@@ -129,6 +132,9 @@ def test_from_files(photometry, tmp_path):
 
 
 def test_passband_is_the_one_of_the_image(photometry, tmp_path):
+    # One night's photometry can have several passbands, but a report is for
+    # one. It should be the passband of the chosen image, since it goes in the
+    # file names.
     photometry["passband"][photometry["file"] == photometry["file"][-1]] = "B"
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     assert report.names.filter == "B"
@@ -149,6 +155,9 @@ def test_passband_is_the_one_of_the_image(photometry, tmp_path):
     ],
 )
 def test_from_files_problems(photometry, tmp_path, problem, message):
+    # Each case is a wrong or unusable file that a student could choose. Each
+    # should give a message about that problem, not a traceback from whatever
+    # fails later.
     paths = write_inputs(photometry, tmp_path)
     image_path, tic_info_path, photometry_path = paths
     target = star_coord(photometry)
@@ -182,6 +191,9 @@ def test_from_files_problems(photometry, tmp_path, problem, message):
 
 @pytest.mark.parametrize("label_of_18", ["", "TESS Targets"])
 def test_source_list(photometry, tmp_path, label_of_18):
+    # The field images mark the stars in this list, so a star missing from it or
+    # wrongly in it would be a mistake in the pictures sent with the report.
+    #
     # An empty label is masked when the file is read back; with no empty label
     # the column is not masked at all.
     photometry["marker name"][photometry["star_id"] == 18] = label_of_18
@@ -198,6 +210,9 @@ def test_source_list(photometry, tmp_path, label_of_18):
 
 
 def test_make_seeing_profile(photometry, tmp_path, mocker):
+    # The plot should show the aperture and annulus that were used on the image
+    # it is made from, or the report would misstate how the star was measured.
+    #
     # The chosen image is the second, which has a larger aperture than the first.
     second = photometry["file"] == photometry["file"][-1]
     photometry["aperture"][second] = 12 * u.pixel
@@ -221,6 +236,8 @@ def test_make_seeing_profile(photometry, tmp_path, mocker):
 
 
 def test_make_seeing_profile_no_star(photometry, tmp_path):
+    # The image is only sky, as when clouds hide the target. The student should
+    # be told to try another image, not be shown the centering code's error.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     report.data = fake_sky()
     with pytest.raises(ReportProblem, match="No star could be centered"):
@@ -228,6 +245,8 @@ def test_make_seeing_profile_no_star(photometry, tmp_path):
 
 
 def test_make_seeing_profile_drifts_to_neighbor(photometry, tmp_path):
+    # Without this check the report could have the profile of the wrong star.
+    #
     # A brighter neighbor 8 pixels away pulls the centering off the target.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     report.data = 3000 * fake_star(100, 2.5) + 9000 * fake_star(108, 2.5) + fake_sky()
@@ -237,6 +256,9 @@ def test_make_seeing_profile_drifts_to_neighbor(photometry, tmp_path):
 
 
 def test_make_seeing_profile_starts_at_measured_position(photometry, tmp_path):
+    # An image with a slightly wrong plate solution should still give a profile,
+    # since the photometry already found the star.
+    #
     # The star is not where the WCS puts it, but is where it was measured.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     report.data = 3000 * fake_star(100) + fake_sky()
@@ -245,6 +267,9 @@ def test_make_seeing_profile_starts_at_measured_position(photometry, tmp_path):
 
 
 def test_files(photometry, tmp_path):
+    # The list of files tells a student what is left to make. This checks that
+    # it has all six files, in the report folder, each with the notebook that
+    # makes it, and that only the seeing profile exists once it is made.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     report.make_seeing_profile()
 

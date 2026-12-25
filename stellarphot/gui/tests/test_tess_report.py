@@ -1,3 +1,4 @@
+from contextlib import chdir
 from pathlib import Path
 
 import pytest
@@ -28,15 +29,17 @@ def report(tmp_path):
 
 
 @pytest.fixture
-def field_images(report, tmp_path, monkeypatch):
+def field_images(report, tmp_path):
     # The working directory is not the folder of the files.
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    return FieldImages(report)
+    with chdir(elsewhere):
+        yield FieldImages(report)
 
 
 def test_problem(mocker):
+    # The messages contain file names and error text. This checks that they are
+    # shown in red, and that a "<" in one is shown rather than read as HTML.
     display = mocker.patch("stellarphot.gui.tess_report.display")
     problem("Not <fine>")
     shown = display.call_args.args[0].value
@@ -45,6 +48,9 @@ def test_problem(mocker):
 
 
 def test_field_images_shows_the_stars_of_the_source_list(field_images):
+    # The field image should mark the stars the student chose, and making it
+    # should not leave stray files next to the student's notebook.
+    #
     # Star 18 was not in the source list. Star 2, a known variable, and star 4,
     # a comparison star that was not used, were.
     shown = field_images.viewer.generate_table()["star_id"]
@@ -54,6 +60,9 @@ def test_field_images_shows_the_stars_of_the_source_list(field_images):
 
 
 def test_field_images_circles_the_target(tmp_path):
+    # With two TESS targets in the source list, the report's images could mark
+    # the wrong star as the target.
+    #
     # Star 1 comes first in the source list but the TIC target is star 15.
     photometry = photometry_on_image()
     paths = write_inputs(photometry, tmp_path)
@@ -75,6 +84,9 @@ def test_field_images_circles_the_target(tmp_path):
 
 
 def test_field_images_save(field_images, report, mocker):
+    # Each picture must end up in the file named for its view, even if the
+    # student clicks again before it is saved.
+    #
     # The picture comes from the browser, which a test does not have. It
     # arrives some time after it is asked for.
     figure = field_images.viewer.iw._astro_im._figure
@@ -122,6 +134,9 @@ def test_field_images_save(field_images, report, mocker):
 
 
 def test_files_table(report):
+    # The table is how a student sees what is left to do. With only the seeing
+    # profile made, that file should be shown as made, and a missing file
+    # should name the notebook that makes it.
     report.make_seeing_profile()
 
     rows = files_table(report).value.split("<tr>")[2:]
