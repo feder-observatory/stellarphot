@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 from astropy import units as u
 from matplotlib import pyplot as plt
@@ -220,6 +222,7 @@ def plot_transit_lightcurve(
     low=0.82,
     high=1.06,
     row_spacing=0.04,
+    save_as=None,
 ):
     """Plot a transit light curve in the layout TFOP SG1 asks for.
 
@@ -249,17 +252,23 @@ def plot_transit_lightcurve(
         normalized flux. The detrended row is drawn one spacing below the
         unbinned row and the row with the transit fit two spacings below.
 
+    save_as : str or `pathlib.Path`, optional
+        The path of the file to save the plot to. By default the plot is saved
+        in the current directory under a name made from the target, date,
+        telescope and filter.
+
     Returns
     -------
 
     None
-        The plot is drawn on a new figure and saved to a PNG file in the
-        current directory.
+        The plot is drawn on a new figure and saved to a file.
 
     Notes
     -----
     The RMS in the legend entry of the top row is the scatter of the
     unbinned points drawn in that row, as the TFOP SG1 guidelines ask.
+
+    Any missing folders in ``save_as`` are created.
 
     For a shallow transit, narrowing ``low`` and ``high`` without also
     reducing ``row_spacing`` can push the lower rows off the plot.
@@ -369,7 +378,12 @@ def plot_transit_lightcurve(
     ax.set_yticks(grid_y_ticks)
     plt.grid()
 
-    plt.savefig(
-        f"TIC{tess_info.tic_id}-01_{date_obs}_Paul-P-Feder-0.4m_{phot_filter}_lightcurve.png",
-        facecolor="w",
-    )
+    if save_as is None:
+        save_as = (
+            f"TIC{tess_info.tic_id}-01_{date_obs}_Paul-P-Feder-0.4m_"
+            f"{phot_filter}_lightcurve.png"
+        )
+    else:
+        Path(save_as).parent.mkdir(parents=True, exist_ok=True)
+
+    plt.savefig(save_as, facecolor="w")

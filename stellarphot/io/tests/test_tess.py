@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 from astropy import units as u
 from astropy.coordinates import SkyCoord
-from astropy.table import vstack
 from astropy.time import Time
 from astropy.utils.data import get_pkg_data_filename
 from requests import HTTPError, JSONDecodeError
@@ -77,16 +76,12 @@ def _photometry(
     """
     PhotometryData with one row for each date and passband.
     """
-    rows = []
-    for date, passband in zip(dates, passbands, strict=True):
-        row = testphot_clean.copy()[:1]
-        del row["passband"]
-        row["passband"] = [passband]
-        row["date-obs"] = Time([date], format="isot", scale="utc")
-        rows.append(row)
+    table = testphot_clean[[0] * len(dates)]
+    table["passband"] = list(passbands)
+    table["date-obs"] = Time(list(dates), format="isot", scale="utc")
     observatory = TEST_OBSERVATORY_SETTINGS | {"TESS_telescope_code": tess_code}
     return PhotometryData(
-        input_data=vstack(rows),
+        input_data=table,
         observatory=Observatory(**observatory),
         camera=Camera(**TEST_CAMERA_VALUES),
     )

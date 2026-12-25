@@ -89,6 +89,9 @@ Other Changes and Additions
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 + The "Calibrate magnitudes" notebook now picks the photometry file with a
   file chooser instead of a file name typed into a cell. [#741]
++ The "Second exoplanet model fit" notebook now saves its light curve plot
+  under the TESS report file name, in a ``TESS-report-files`` folder beside
+  the relative flux file. [#824]
 + The "Calibrate magnitudes" notebook now sets ``calibrate_unmatched=True``,
   so a target the catalog does not hold, such as a supernova, is calibrated
   with its estimated color without editing the notebook. [#778]
