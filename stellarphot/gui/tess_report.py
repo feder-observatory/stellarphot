@@ -66,7 +66,8 @@ class FieldImages:
 
         def button(description, action, **kwargs):
             b = ipw.Button(description=description, layout={"width": "auto"}, **kwargs)
-            b.on_click(lambda _: action())
+            # Ignore a click sent before the browser saw the button go off.
+            b.on_click(lambda b: None if b.disabled else action())
             return b
 
         self.whole_button = button("Show whole field", self.show_whole)

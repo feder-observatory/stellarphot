@@ -96,8 +96,14 @@ def test_field_images_save(field_images, report, mocker):
     assert "run this cell again" in field_images.message.value
     assert not field_path.exists()
 
-    # A click already on its way when the buttons went off does no harm.
-    field_images.show_zoom()
+    # Clicks already on their way when the buttons went off are ignored.
+    message = field_images.message.value
+    field_images.zoom_button.click()
+    field_images.save_button.click()
+    assert field_images.viewer._show_labels_button.value
+    assert field_images.message.value == message
+    ask.assert_called_once()
+
     write_png = ask.call_args.args[0]
     write_png(b"whole field")
     assert not any(button.disabled for button in buttons)
