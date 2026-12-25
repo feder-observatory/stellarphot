@@ -18,6 +18,8 @@ from astropy.utils.decorators import lazyproperty
 from astropy.utils.exceptions import AstropyUserWarning
 from astropy.wcs import WCS
 
+from ._columns import exposure_in_seconds, is_missing
+
 # Imported under a private alias so the module-level name does not collide with
 # the PhotometryData.write_aavso_extended method that delegates to it, and so it
 # is not exposed as a public stellarphot.core attribute.
@@ -750,6 +752,9 @@ class PhotometryData(BaseEnhancedTable):
         Returns a astropy column of barycentric Julian date times corresponding to
         the input observations.  It modifies that table in place.
 
+        A row that has no RA, Dec or exposure is masked in the new column. An
+        exposure without a unit is in seconds.
+
         Parameters
         ----------
         observatory: `stellarphot.settings.Observatory`
@@ -757,8 +762,9 @@ class PhotometryData(BaseEnhancedTable):
             the table metadata.
 
         bjd_coordinates: `astropy.coordinates.SkyCoord`, optional (Default: None)
-            The coordinates to use for computing the BJD. If None, the RA and Dec
-            columns in the table will be used.
+            The coordinates to use for computing the BJD, either one for the whole
+            table or one for each row. If None, the RA and Dec columns in the table
+            will be used.
         """
         if observatory is None:
             if self.observatory is None:
@@ -767,17 +773,22 @@ class PhotometryData(BaseEnhancedTable):
                 )
             observatory = self.observatory
 
+        exposure = exposure_in_seconds(self["exposure"])
+        valid = ~is_missing(exposure)
         if bjd_coordinates is None:
-            valid_coordinates = ~(np.isnan(self["ra"]) | np.isnan(self["dec"]))
+            valid &= ~(is_missing(self["ra"]) | is_missing(self["dec"]))
         else:
-            # Explicit coordinates were provided, so every row can be computed.
-            valid_coordinates = np.ones(len(self), dtype=bool)
+            position = bjd_coordinates.spherical
+            valid &= ~(is_missing(position.lon) | is_missing(position.lat))
+            if bjd_coordinates.shape == valid.shape:
+                # There is one coordinate for each row, not one for the whole table.
+                bjd_coordinates = bjd_coordinates[valid]
 
-        n_missing = len(self) - valid_coordinates.sum()
+        n_missing = len(self) - valid.sum()
         if n_missing > 0:
             warnings.warn(
                 f"BJD could not be computed for {n_missing} of {len(self)} "
-                "rows because the RA or Dec value is missing. The BJD for "
+                "rows because the RA, Dec or exposure is missing. The BJD for "
                 "those rows is masked.",
                 AstropyUserWarning,
                 stacklevel=2,
@@ -785,18 +796,18 @@ class PhotometryData(BaseEnhancedTable):
 
         bjd = np.full(len(self), np.nan)
 
-        if valid_coordinates.any():
+        if valid.any():
             # Convert times at start of each observation to TDB (Barycentric Dynamical
             # Time)
-            times = Time(self["date-obs"][valid_coordinates])
+            times = Time(self["date-obs"][valid])
             times_tdb = times.tdb
             times_tdb.format = "jd"  # Switch to JD format
 
             # Compute light travel time corrections
             if bjd_coordinates is None:
                 sky_coords = SkyCoord(
-                    ra=self["ra"][valid_coordinates],
-                    dec=self["dec"][valid_coordinates],
+                    ra=self["ra"][valid],
+                    dec=self["dec"][valid],
                     unit="degree",
                 )
             else:
@@ -808,16 +819,13 @@ class PhotometryData(BaseEnhancedTable):
             time_barycenter = times_tdb + ltt_bary
 
             # BJD at midpoint of exposure at each location
-            bjd[valid_coordinates] = (
-                time_barycenter + self["exposure"][valid_coordinates] / 2
-            ).jd
+            bjd[valid] = (time_barycenter + exposure[valid] / 2).jd
 
         if n_missing > 0:
-            # An astropy Time cannot hold NaN values, so rows without
-            # coordinates are masked instead. A masked Time survives an
-            # ECSV round trip, and masked entries propagate through
-            # arithmetic on the column.
-            bjd = np.ma.array(bjd, mask=~valid_coordinates)
+            # An astropy Time cannot hold NaN values, so rows without a BJD
+            # are masked instead. A masked Time survives an ECSV round trip, and
+            # masked entries propagate through arithmetic on the column.
+            bjd = np.ma.array(bjd, mask=~valid)
 
         self["bjd"] = Time(bjd, format="jd", scale="tdb")
 

@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
+from astropy import units as u
 from astropy.io import ascii as ap_ascii
+from astropy.table import Column, MaskedColumn
 from astropy.time import Time
 from astropy.utils.data import get_pkg_data_filename
 from astropy.utils.exceptions import AstropyUserWarning
@@ -439,6 +441,96 @@ class TestPhotometryDataMethod:
         write_aavso_extended(phot_table, func_out, **writer_kwargs)
         phot_table.write_aavso_extended(meth_out, **writer_kwargs)
         assert func_out.read_bytes() == meth_out.read_bytes()
+
+
+# ---- Exposure -------------------------------------------------------------
+
+
+class TestExposure:
+    """``DATE`` is mid-exposure, so it depends on the unit of the exposure."""
+
+    @pytest.fixture(autouse=True)
+    def different_exposures(self, phot_table):
+        # Different in each row, so that a mix-up of the rows changes the dates.
+        phot_table["exposure"] = (90 + 60 * np.arange(len(phot_table))) * u.second
+
+    def test_date_is_mid_exposure(self, tmp_path, phot_table, writer_kwargs):
+        out = tmp_path / "sub.csv"
+        target = phot_table[phot_table["star_id"] == writer_kwargs["target_star_id"]]
+        expected = target["date-obs"].jd + target["exposure"].value / 2 / 86400
+
+        # The order of the rows in the table must not matter.
+        write_aavso_extended(phot_table[::-1], out, **writer_kwargs)
+
+        dates = np.array(_read_data_rows(out)["DATE"], dtype=float)
+        np.testing.assert_allclose(dates, np.sort(expected), rtol=0, atol=6e-6)
+
+    @pytest.mark.parametrize("column", [Column, MaskedColumn])
+    def test_no_unit_means_seconds(self, tmp_path, phot_table, writer_kwargs, column):
+        # These dates used to be 45 days late, because 90 was taken as days.
+        expected, actual = tmp_path / "expected.txt", tmp_path / "actual.txt"
+        write_aavso_extended(phot_table, expected, **writer_kwargs)
+        phot_table["exposure"] = column(phot_table["exposure"].value)
+
+        write_aavso_extended(phot_table, actual, **writer_kwargs)
+
+        assert actual.read_bytes() == expected.read_bytes()
+        assert phot_table["exposure"].unit is None
+
+    def test_photometry_from_csv(self, tmp_path, phot_table, writer_kwargs):
+        # A CSV file has no units.
+        expected, actual = tmp_path / "expected.txt", tmp_path / "actual.txt"
+        write_aavso_extended(phot_table, expected, **writer_kwargs)
+        phot_table.write(tmp_path / "photometry.csv")
+        from_csv = PhotometryData.read(tmp_path / "photometry.csv")
+
+        write_aavso_extended(from_csv, actual, **writer_kwargs)
+
+        assert actual.read_bytes() == expected.read_bytes()
+
+    @pytest.mark.parametrize("unit", ["s", None])
+    @pytest.mark.parametrize("missing", ["masked", "nan", "inf"])
+    def test_missing_exposure_raises(
+        self, tmp_path, phot_table, writer_kwargs, missing, unit
+    ):
+        out = tmp_path / "sub.csv"
+        first = np.arange(len(phot_table)) == 0
+        if missing == "masked":
+            exposure = MaskedColumn(np.full(len(first), 90.0), mask=first, unit=unit)
+        else:
+            exposure = Column(np.where(first, float(missing), 90.0), unit=unit)
+        phot_table["exposure"] = exposure
+
+        with pytest.raises(ValueError, match="exposure is missing"):
+            write_aavso_extended(phot_table, out, **writer_kwargs)
+        assert not out.exists()
+
+    def test_missing_exposure_of_a_dropped_row_is_fine(
+        self, tmp_path, phot_table, writer_kwargs
+    ):
+        # The first image has no check star, so its target row is not written.
+        in_first = phot_table["date-obs"] == phot_table["date-obs"][0]
+        is_check = phot_table["star_id"] == writer_kwargs["check_star_id"]
+        phot_table["exposure"][in_first] = np.nan
+        out = tmp_path / "sub.csv"
+
+        write_aavso_extended(phot_table[~(in_first & is_check)], out, **writer_kwargs)
+
+        assert len(_read_data_rows(out)) == 1
+
+    def test_missing_exposure_of_another_star_is_fine(
+        self, tmp_path, phot_table, writer_kwargs
+    ):
+        expected, actual = tmp_path / "expected.txt", tmp_path / "actual.txt"
+        write_aavso_extended(phot_table, expected, **writer_kwargs)
+        other = phot_table["star_id"] == 2
+        phot_table["exposure"] = MaskedColumn(
+            phot_table["exposure"].value, mask=other, unit="s"
+        )
+
+        write_aavso_extended(phot_table, actual, **writer_kwargs)
+
+        assert actual.read_bytes() == expected.read_bytes()
 
 
 # ---- Input validation ------------------------------------------------------

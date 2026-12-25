@@ -8,10 +8,11 @@ from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import ascii, fits
 from astropy.nddata import CCDData
-from astropy.table import Table, vstack
-from astropy.time import Time
+from astropy.table import Column, MaskedColumn, Table, vstack
+from astropy.time import Time, TimeDelta
 from astropy.utils.data import get_pkg_data_filename, get_pkg_data_path
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from astropy.wcs import WCS
 from astropy.wcs.wcs import FITSFixedWarning
 
@@ -712,6 +713,148 @@ def test_photometry_read_with_too_new_settings_in_meta(
         phot_data2 = PhotometryData.read(file_path)
     assert phot_data2.meta["photometry_settings"] == too_new
     assert phot_data2["ra"] == phot_data["ra"]
+
+
+# Different in each row, so that a mix-up of the rows changes the BJDs.
+BJD_EXPOSURES = 90 + 10 * np.arange(16)
+
+
+@pytest.fixture
+def bjd_photometry():
+    """Photometry with a different exposure in each row, and the BJDs it should have."""
+    phot_data = PhotometryData.read(
+        get_pkg_data_filename("data/test_photometry_data.ecsv")
+    )
+    # The exposures in the file are all 90 s.
+    phot_data.add_bjd_col()
+    expected = phot_data["bjd"].jd + (BJD_EXPOSURES - 90) / 2 / 86400
+    del phot_data["bjd"]
+    phot_data["exposure"] = BJD_EXPOSURES * u.second
+    return phot_data, expected
+
+
+@pytest.mark.parametrize(
+    "exposure",
+    [
+        BJD_EXPOSURES * u.s,
+        BJD_EXPOSURES / 60 * u.min,
+        TimeDelta(BJD_EXPOSURES * u.s),
+        Column(BJD_EXPOSURES),
+        Column(BJD_EXPOSURES.astype(float)),
+        MaskedColumn(BJD_EXPOSURES),
+        MaskedColumn(BJD_EXPOSURES / 60, unit=u.min),
+        Masked(BJD_EXPOSURES * u.s),
+    ],
+    ids=[
+        "seconds",
+        "minutes",
+        "time difference",
+        "no unit, integer",
+        "no unit",
+        "no unit, masked column",
+        "minutes, masked column",
+        "seconds, masked quantity",
+    ],
+)
+def test_add_bjd_col_exposure_units(bjd_photometry, exposure):
+    # An exposure without a unit is in seconds. It used to be taken as days.
+    phot_data, expected = bjd_photometry
+    phot_data["exposure"] = exposure
+    before = phot_data["exposure"].copy()
+
+    phot_data.add_bjd_col()
+
+    np.testing.assert_allclose(phot_data["bjd"].jd, expected, rtol=0, atol=1e-9)
+    after = phot_data["exposure"]
+    assert np.all(after == before)
+    assert getattr(after, "unit", None) == getattr(before, "unit", None)
+
+
+def test_add_bjd_col_from_csv(tmp_path, bjd_photometry):
+    # A CSV file has no units.
+    phot_data, expected = bjd_photometry
+    phot_data.write(tmp_path / "photometry.csv")
+    from_csv = PhotometryData.read(tmp_path / "photometry.csv")
+
+    from_csv.add_bjd_col(observatory=phot_data.observatory)
+
+    np.testing.assert_allclose(from_csv["bjd"].jd, expected, rtol=0, atol=1e-9)
+
+
+def _check_only_bjd_missing(phot_data, expected, missing, **kwargs):
+    with pytest.warns(AstropyUserWarning, match="for 1 of 16 rows") as warned:
+        phot_data.add_bjd_col(**kwargs)
+
+    assert len(warned) == 1
+    bjd = phot_data["bjd"]
+    np.testing.assert_array_equal(bjd.mask, missing)
+    np.testing.assert_allclose(
+        bjd[~missing].unmasked.jd, expected[~missing], rtol=0, atol=1e-9
+    )
+
+
+@pytest.mark.parametrize("has_unit", [True, False])
+@pytest.mark.parametrize("how", ["masked", "nan"])
+@pytest.mark.parametrize("name", ["exposure", "ra", "dec"])
+def test_add_bjd_col_one_missing_value(bjd_photometry, name, how, has_unit):
+    # One missing value must not change the BJD of any other row. Astropy takes a
+    # whole column of seconds as days if one of its values is masked.
+    phot_data, expected = bjd_photometry
+    missing = np.arange(len(phot_data)) == 3
+    values = phot_data[name].value.copy()
+    values[missing] = np.nan if how == "nan" else 0
+    column = MaskedColumn(values, mask=missing) if how == "masked" else Column(values)
+    if has_unit:
+        column.unit = phot_data[name].unit
+    phot_data[name] = column
+
+    _check_only_bjd_missing(phot_data, expected, missing)
+
+    # The input is unchanged, even the value under the mask.
+    after = getattr(phot_data[name], "unmasked", phot_data[name])
+    np.testing.assert_array_equal(np.asarray(after), values)
+
+
+def test_add_bjd_col_one_coordinate_with_missing_values(bjd_photometry):
+    # The RA and Dec of the rows are not used, so only the exposure matters.
+    phot_data, _ = bjd_photometry
+    target = phot_data.coord[0]
+    phot_data.add_bjd_col(bjd_coordinates=target)
+    expected = phot_data["bjd"].jd
+    missing = np.arange(len(phot_data)) == 3
+    phot_data["exposure"][3] = np.nan
+    phot_data["ra"][0] = np.nan
+
+    _check_only_bjd_missing(phot_data, expected, missing, bjd_coordinates=target)
+
+
+@pytest.mark.parametrize("how", ["masked", "nan"])
+def test_add_bjd_col_one_missing_coordinate(bjd_photometry, how):
+    # Without the one coordinate for the whole table, no row can have a BJD.
+    phot_data, _ = bjd_photometry
+    ra = Masked(10 * u.deg, mask=True) if how == "masked" else np.nan * u.deg
+
+    with pytest.warns(AstropyUserWarning, match="for 16 of 16 rows"):
+        phot_data.add_bjd_col(bjd_coordinates=SkyCoord(ra, 20 * u.deg))
+
+    assert phot_data["bjd"].mask.all()
+
+
+@pytest.mark.parametrize("frame", ["icrs", "fk5"])
+@pytest.mark.parametrize("name", ["exposure", "masked ra", "nan dec"])
+def test_add_bjd_col_coordinate_for_each_row(bjd_photometry, name, frame):
+    phot_data, expected = bjd_photometry
+    missing = np.arange(len(phot_data)) == 3
+    ra, dec = phot_data["ra"].copy(), phot_data["dec"].copy()
+    if name == "exposure":
+        phot_data["exposure"][missing] = np.nan
+    elif name == "masked ra":
+        ra = Masked(ra, mask=missing)
+    else:
+        dec[missing] = np.nan
+    coordinates = SkyCoord(ra, dec).transform_to(frame)
+
+    _check_only_bjd_missing(phot_data, expected, missing, bjd_coordinates=coordinates)
 
 
 def test_photometry_slicing(feder_cg_16m, feder_passbands, feder_obs):

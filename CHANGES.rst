@@ -438,6 +438,13 @@ Bug Fixes
   field stay wrong until the relative flux step is run again. [#819]
 + The y axis of the seeing profile is now labeled ``Sky-subtracted counts /
   peak``, which is what is drawn, instead of ``ADU``. [#819]
++ ``add_bjd_col`` and ``write_aavso_extended`` now take an exposure without a
+  unit, such as one read from a CSV file, as seconds. It used to be taken as
+  days, so a 90 second exposure made every time 45 days late. One masked exposure
+  did the same to all the other rows, and one masked RA or Dec moved every BJD by
+  hundreds of days. Now only the BJD of the row with the missing value is masked.
+  ``add_relative_flux_column`` does the same for a row without an exposure, and
+  ``write_aavso_extended`` raises an error if a row it would write has none. [#821]
 
 2.1.2 (2026-07-19)
 -------------------

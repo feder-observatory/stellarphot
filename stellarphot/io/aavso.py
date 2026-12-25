@@ -24,6 +24,7 @@ from astropy.table import Column, QTable, Table, join
 from astropy.time import Time
 from astropy.utils.exceptions import AstropyUserWarning
 
+from stellarphot._columns import exposure_in_seconds
 from stellarphot.settings.aavso_models import AAVSOFilters
 from stellarphot.settings.aavso_submission import AAVSOSubmissionHeader
 
@@ -408,8 +409,15 @@ def write_aavso_extended(
     n = len(paired)
     target_mag_col = f"{mag_column}_target"
 
+    exposure = exposure_in_seconds(paired["exposure"])
+    if np.isnan(exposure).any():
+        raise ValueError(
+            "AAVSO field DATE is the middle of the exposure, but the exposure is "
+            "missing for some rows of the target. Drop these rows before exporting."
+        )
+
     # Build per-row string columns in AAVSO order.
-    mid_jd = (Time(paired["date-obs"]) + paired["exposure"] / 2).jd
+    mid_jd = (Time(paired["date-obs"]) + exposure / 2).jd
     date_values = [f"{jd:.5f}" for jd in mid_jd]
     mag_values = [_format_mag(v, "MAGNITUDE") for v in paired[target_mag_col]]
     err_values = [_format_magerr(v) for v in paired[mag_error_column]]
