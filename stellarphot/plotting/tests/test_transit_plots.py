@@ -104,11 +104,9 @@ def _make_model(binned, midpoint, model_options=None):
     return mod
 
 
-def _plot_night(tmp_path, monkeypatch, model_options=None, **kwargs):
-    # Draw the transit plot of the test night and return the axes and model.
-    # By default the plot is saved to a file in the current directory, so work
-    # in a temporary one.
-    monkeypatch.chdir(tmp_path)
+def _plot_night(model_options=None, **kwargs):
+    # Draw the transit plot of the test night and return the axes, the
+    # photometry and the model.
     photometry, binned, tess_info, midpoint = _make_night()
     mod = _make_model(binned, midpoint, model_options=model_options)
     plot_transit_lightcurve(photometry, mod, tess_info, _BIN_SIZE, **kwargs)
@@ -122,6 +120,12 @@ def _close_figures():
     matplotlib.pyplot.close("all")
 
 
+@pytest.fixture(autouse=True)
+def saved_plot(mocker):
+    # Stand in for savefig, so that no test here writes a plot file.
+    return mocker.patch("stellarphot.plotting.transit_plots.plt.savefig")
+
+
 def _legend_rms(label):
     return float(re.search(r"RMS=([0-9.]+)", label).group(1))
 
@@ -131,8 +135,9 @@ def _model_legend(ax):
     return ax.get_lines()[3].get_label()
 
 
-def test_blue_row_rms_is_scatter_of_plotted_points(tmp_path, monkeypatch):
-    ax, photometry, mod = _plot_night(tmp_path, monkeypatch)
+def test_blue_row_rms_is_scatter_of_plotted_points():
+    # The RMS shown for the top row must describe the points drawn in it.
+    ax, photometry, mod = _plot_night()
     blue = ax.get_lines()[0]
 
     # The blue row is the unbinned flux...
@@ -147,9 +152,10 @@ def test_blue_row_rms_is_scatter_of_plotted_points(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("row_spacing", [None, 0.01])
-def test_rows_are_spaced_by_row_spacing(tmp_path, monkeypatch, row_spacing):
+def test_rows_are_spaced_by_row_spacing(row_spacing):
+    # The lower rows are drawn row_spacing apart, whether it is given or not.
     kwargs = {} if row_spacing is None else {"row_spacing": row_spacing}
-    ax, _, mod = _plot_night(tmp_path, monkeypatch, **kwargs)
+    ax, _, mod = _plot_night(**kwargs)
     # The default spacing is the one the plot has always used.
     spacing = 0.04 if row_spacing is None else row_spacing
 
@@ -172,24 +178,22 @@ def test_rows_are_spaced_by_row_spacing(tmp_path, monkeypatch, row_spacing):
     ],
 )
 @pytest.mark.parametrize("held_fixed", [True, False])
-def test_model_legend_brackets_only_fixed_parameters(
-    tmp_path, monkeypatch, option, quantity, held_fixed
-):
+def test_model_legend_brackets_only_fixed_parameters(option, quantity, held_fixed):
     # Brackets in the model's legend entry mark a parameter that was held
     # fixed in the fit, so each one must follow the fit options.
     options = TransitModelOptions(**{option: held_fixed})
-    ax, _, _ = _plot_night(tmp_path, monkeypatch, model_options=options)
+    ax, _, _ = _plot_night(model_options=options)
     label = _model_legend(ax)
 
     assert f"{quantity}=" in label
     assert (f"[{quantity}=" in label) == held_fixed
 
 
-def test_model_legend_period_limb_darkening_and_inclination(tmp_path, monkeypatch):
+def test_model_legend_period_limb_darkening_and_inclination():
     # The period and the limb darkening coefficients are never fit, so each
     # is in its own brackets. The inclination is fit, so it is shown without
     # brackets, after a/R*.
-    ax, _, _ = _plot_night(tmp_path, monkeypatch)
+    ax, _, _ = _plot_night()
     label = _model_legend(ax)
 
     assert label.startswith("rel_flux_T1 Transit Model ([P=3.0000], ")
@@ -197,20 +201,20 @@ def test_model_legend_period_limb_darkening_and_inclination(tmp_path, monkeypatc
     assert re.search(r"a/R\*=[0-9.]+, i=90\.0, ", label)
 
 
-def test_plot_is_saved_in_working_directory_by_default(tmp_path, monkeypatch):
-    _plot_night(tmp_path, monkeypatch)
+def test_plot_is_saved_in_working_directory_by_default(saved_plot):
+    # Without save_as, the plot is saved under its old name in the current
+    # directory, so existing callers see no change.
+    _plot_night()
 
-    assert [path.name for path in tmp_path.iterdir()] == [_DEFAULT_PLOT_NAME]
+    saved_plot.assert_called_once_with(_DEFAULT_PLOT_NAME, facecolor="w")
 
 
-def test_save_as_saves_plot_only_at_that_path(tmp_path, monkeypatch):
-    # The folder does not exist yet, and nothing is left under the default
-    # name in the working directory.
-    working_dir = tmp_path / "work"
-    working_dir.mkdir()
+def test_save_as_saves_plot_only_at_that_path(tmp_path, saved_plot):
+    # With save_as, the plot is saved at that path and nowhere else, and a
+    # folder that does not exist yet is created for it.
     save_as = tmp_path / "report" / "files" / "lightcurve.png"
 
-    _plot_night(working_dir, monkeypatch, save_as=str(save_as))
+    _plot_night(save_as=str(save_as))
 
-    assert save_as.read_bytes().startswith(b"\x89PNG")
-    assert list(working_dir.iterdir()) == []
+    assert save_as.parent.is_dir()
+    saved_plot.assert_called_once_with(str(save_as), facecolor="w")
