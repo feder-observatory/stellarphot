@@ -820,6 +820,8 @@ class ComparisonViewer:
         """
         Try to automatically set object name immediately after file is chosen.
         """
+        # A warning from an earlier image's failed lookup no longer applies.
+        self._status_message.value = ""
         try:
             self.object_name.value = (
                 f"<h2> Object: {self._file_chooser.header['object']}</h2>"
@@ -848,13 +850,25 @@ class ComparisonViewer:
             return
 
         # Otherwise try to get coordinates from the name, and use the center of
-        # the image if that fails.
+        # the image if that fails. Say so on screen when that happens: the
+        # target sets where the view is centred and the order (and so the ID
+        # numbers) of the comparison stars, so silently using the image
+        # centre can give a different source list on a day when the name
+        # service is merely slow. See #817.
         try:
             self.target_coord = SkyCoord.from_name(self._object)
         except NameResolveError:
             # The shape is (rows, columns), i.e. (y, x)
             self.target_coord = self.ccd.wcs.pixel_to_world(
                 self.ccd.shape[1] / 2, self.ccd.shape[0] / 2
+            )
+            message = (
+                f"Could not look up {self._object!r}, so the centre of the "
+                "image is being used as the target. Load a target list, or "
+                "choose the image again to retry the lookup."
+            )
+            self._status_message.value = (
+                f"<span style='color: red'>{html.escape(message)}</span>"
             )
 
     def _set_file(self, change):  # noqa: ARG002

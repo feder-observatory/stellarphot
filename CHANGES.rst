@@ -244,6 +244,9 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
++ The comparison-star viewer now says on screen when the object name cannot
++  be looked up and the centre of the image is being used as the target,
++  instead of falling back silently. [#817]
 + ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
   instead of raising ``AttributeError``, and raises a clear ``ValueError``
   when the frame size is unknown. [#812]
