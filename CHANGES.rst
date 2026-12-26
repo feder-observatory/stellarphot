@@ -244,6 +244,10 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
++ ``Observatory`` now normalizes a blank (empty or whitespace-only)
+  ``TESS_telescope_code`` to ``None`` and strips surrounding whitespace
+  from a code that is present, so downstream ``is None`` checks work for
+  codes entered in a GUI or read from a settings file. [#827]
 + ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
   instead of raising ``AttributeError``, and raises a clear ``ValueError``
   when the frame size is unknown. [#812]

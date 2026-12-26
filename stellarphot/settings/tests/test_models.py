@@ -920,6 +920,30 @@ def test_observatory_lat_long_as_float():
     assert obs == Observatory(**TEST_OBSERVATORY_SETTINGS)
 
 
+@pytest.mark.parametrize(
+    "tess_code,expected",
+    [
+        (None, None),
+        ("", None),
+        ("   ", None),
+        ("\t\n", None),
+        ("tess test", "tess test"),
+        ("  tess test  ", "tess test"),
+    ],
+)
+def test_observatory_blank_tess_telescope_code_is_none(tess_code, expected):
+    # Regression test for #827: a blank TESS telescope code (as entered in
+    # a GUI or read from a settings file) must be stored as None so that
+    # downstream ``is None`` checks work, not kept as a whitespace string.
+    settings = dict(TEST_OBSERVATORY_SETTINGS)
+    settings["TESS_telescope_code"] = tess_code
+    obs = Observatory(**settings)
+    assert obs.TESS_telescope_code == expected
+    # The normalized value must also survive a JSON round trip.
+    obs2 = Observatory.model_validate_json(obs.model_dump_json())
+    assert obs2.TESS_telescope_code == expected
+
+
 def test_source_locations_negative_shift_tolerance():
     # Check that a negative shift tolerance raises an error
     settings = dict(TEST_SOURCE_LOCATION_SETTINGS)
