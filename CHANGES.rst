@@ -244,6 +244,9 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
++ ``source_detection`` now returns an empty ``SourceListData`` instead of
++  raising ``TypeError`` when no sources are found, and
++  ``fast_fwhm_from_image`` returns NaN for such an image. [#792]
 + ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
   instead of raising ``AttributeError``, and raises a clear ``ValueError``
   when the frame size is unknown. [#812]

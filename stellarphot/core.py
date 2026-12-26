@@ -1632,7 +1632,10 @@ class SourceListData(BaseEnhancedTable):
             if noimg_pos:
                 x_y_present = False
 
-            if nosky_pos and noimg_pos:
+            if nosky_pos and noimg_pos and len(data) > 0:
+                # An empty source list (e.g. no sources detected) has no
+                # positions at all, which is fine; only reject tables with
+                # rows whose positions are all missing.
                 raise ValueError(
                     "data must have either sky (ra, dec) or "
                     + "image (xcenter, ycenter) position."
