@@ -244,6 +244,10 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
++ ``multi_image_photometry()`` now flushes, closes and removes its log file
+  handler when it raises -- for example when no image matches
+  ``object_of_interest`` or every matching image is skipped -- instead of
+  leaving the handler attached and the file open until the next call. [#735]
 + ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
   instead of raising ``AttributeError``, and raises a clear ``ValueError``
   when the frame size is unknown. [#812]

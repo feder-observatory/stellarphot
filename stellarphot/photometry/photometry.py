@@ -902,137 +902,145 @@ def multi_image_photometry(
 
     fh = _add_log_handlers(multilogger, logfile, console_log)
 
-    ##
-    ## Process all the individual files
-    ##
+    # Everything after the handlers are attached runs under try/finally so
+    # the file handler is flushed, closed and removed on every exit path --
+    # including the RuntimeErrors raised when no image matches or every
+    # matching image is skipped, and any unexpected exception -- instead of
+    # only on the normal return. See #735.
+    try:
+        ##
+        ## Process all the individual files
+        ##
 
-    # Build image file collection
-    ifc = ImageFileCollection(directory_with_images)
+        # Build image file collection
+        ifc = ImageFileCollection(directory_with_images)
 
-    # Number of images whose OBJECT matched object_of_interest, whether or not
-    # photometry was successfully done on them.
-    n_files_matched = 0
+        # Number of images whose OBJECT matched object_of_interest, whether or not
+        # photometry was successfully done on them.
+        n_files_matched = 0
 
-    msg = f"Starting photometry of files in {directory_with_images} ... "
-    if logfile is not None:
-        msg += f"logging output to {logfile_name}"
-        # If not logging to console, print message here
-        if not console_log:
-            print(msg)
-    multilogger.info(msg)
-
-    # Suppress the FITSFixedWarning that is raised when reading a FITS file header
-    warnings.filterwarnings("ignore", category=FITSFixedWarning)
-
-    # Process all the files
-    for this_ccd, this_fname in ifc.ccds(object=object_of_interest, return_fname=True):
-        n_files_matched += 1
-        multilogger.info(f"multi_image_photometry: Processing image {this_fname}")
-        if this_ccd.wcs is None:
-            multilogger.warning("                   .... SKIPPING THIS IMAGE (NO WCS)")
-            continue
-
-        # Call single_image_photometry on each image
-        multilogger.info("  Calling single_image_photometry ...")
-        this_phot, this_missing_sources = single_image_photometry(
-            this_ccd,
-            photometry_settings,
-            fname=this_fname,
-            logline="    >",
-        )
-        if (this_phot is None) or (this_missing_sources is None):
-            multilogger.info("  single_image_photometry failed for this image.")
-        else:
-            multilogger.info(
-                f"  Done with single_image_photometry for {this_fname}\n\n"
-            )
-
-            # Extend the list of missing stars
-            missing_sources.extend(this_missing_sources)
-
-            # And add the final table to the list of tables
-            phots.append(this_phot)
-
-    # Check that there is photometry to combine rather than that images were
-    # attempted -- every image that was attempted may have been skipped. See #670.
-    if not phots:
-        if n_files_matched == 0:
-            raise RuntimeError(
-                "No images were processed! No image in "
-                f"{directory_with_images} has an OBJECT keyword matching "
-                f"object_of_interest={object_of_interest!r}."
-            )
-        # The reason each image was skipped is only in the per-image warnings,
-        # so point at wherever the logging settings sent those.
-        if console_log:
-            where_to_look = (
-                "See the warnings above for the reason each image was skipped."
-            )
-        elif logfile is not None:
-            where_to_look = (
-                f"See the warnings in the log file {logfile} for the reason "
-                "each image was skipped."
-            )
-        else:
-            where_to_look = (
-                "The reason each image was skipped was not recorded because "
-                "console_log is False and no logfile is set in the logging "
-                "settings; rerun with console_log=True or a logfile to see the "
-                "per-image warnings."
-            )
-        raise RuntimeError(
-            f"No photometry was produced! {n_files_matched} image(s) in "
-            f"{directory_with_images} were examined and every one of them was "
-            f"skipped. {where_to_look}"
-        )
-
-    ##
-    ## Done processing individual images, now combine them into one table
-    ##
-
-    # Combine all of the individual photometry tables into one.
-    # Attributes should survive intact assume all have same camera and observatory.
-    all_phot = vstack(phots)
-
-    # If requested, eliminate source not detected on every image by building
-    # a set of all the unique star_ids that were missing on at least one image.
-    if reject_unmatched and len(missing_sources) > 0:
-        uniques = set(missing_sources)
-
-        msg = f"  Removing {len(uniques)} sources not observed in every image ... "
-        # Purge the photometry table of all sources that were eliminated
-        # on at least one image
-        starid_to_remove = sorted([u for u in uniques if u in all_phot["star_id"]])
-        # add index to PhotometryData to speed up removal
-        all_phot.add_index("star_id")
-        # Remove the starid for objects not observed in every image
-        if starid_to_remove:
-            bad_rows = all_phot.loc_indices[starid_to_remove]
-            try:
-                bad_rows = list(bad_rows)
-            except TypeError:
-                bad_rows = [bad_rows]
-            all_phot.remove_indices("star_id")
-            all_phot.remove_rows(sorted(bad_rows))
-        # Drop index from PhotometryData to save memory
-        all_phot.remove_indices("star_id")
-        msg += "DONE."
+        msg = f"Starting photometry of files in {directory_with_images} ... "
+        if logfile is not None:
+            msg += f"logging output to {logfile_name}"
+            # If not logging to console, print message here
+            if not console_log:
+                print(msg)
         multilogger.info(msg)
 
-    multilogger.info(
-        f"  DONE processing all matching images in {directory_with_images}"
-    )
-    if logfile is not None and not console_log:
-        print(f"  DONE processing all matching images in {directory_with_images}")
+        # Suppress the FITSFixedWarning that is raised when reading a FITS file header
+        warnings.filterwarnings("ignore", category=FITSFixedWarning)
 
-    # Close the logfile if it is open
-    if logfile is not None:
-        fh.flush()
-        fh.close()
-    # Remove only the handlers we added
-    _remove_our_handlers(multilogger)
+        # Process all the files
+        for this_ccd, this_fname in ifc.ccds(
+            object=object_of_interest, return_fname=True
+        ):
+            n_files_matched += 1
+            multilogger.info(f"multi_image_photometry: Processing image {this_fname}")
+            if this_ccd.wcs is None:
+                multilogger.warning(
+                    "                   .... SKIPPING THIS IMAGE (NO WCS)"
+                )
+                continue
 
-    return all_phot
+            # Call single_image_photometry on each image
+            multilogger.info("  Calling single_image_photometry ...")
+            this_phot, this_missing_sources = single_image_photometry(
+                this_ccd,
+                photometry_settings,
+                fname=this_fname,
+                logline="    >",
+            )
+            if (this_phot is None) or (this_missing_sources is None):
+                multilogger.info("  single_image_photometry failed for this image.")
+            else:
+                multilogger.info(
+                    f"  Done with single_image_photometry for {this_fname}\n\n"
+                )
+
+                # Extend the list of missing stars
+                missing_sources.extend(this_missing_sources)
+
+                # And add the final table to the list of tables
+                phots.append(this_phot)
+
+        # Check that there is photometry to combine rather than that images were
+        # attempted -- every image that was attempted may have been skipped. See #670.
+        if not phots:
+            if n_files_matched == 0:
+                raise RuntimeError(
+                    "No images were processed! No image in "
+                    f"{directory_with_images} has an OBJECT keyword matching "
+                    f"object_of_interest={object_of_interest!r}."
+                )
+            # The reason each image was skipped is only in the per-image warnings,
+            # so point at wherever the logging settings sent those.
+            if console_log:
+                where_to_look = (
+                    "See the warnings above for the reason each image was skipped."
+                )
+            elif logfile is not None:
+                where_to_look = (
+                    f"See the warnings in the log file {logfile} for the reason "
+                    "each image was skipped."
+                )
+            else:
+                where_to_look = (
+                    "The reason each image was skipped was not recorded because "
+                    "console_log is False and no logfile is set in the logging "
+                    "settings; rerun with console_log=True or a logfile to see the "
+                    "per-image warnings."
+                )
+            raise RuntimeError(
+                f"No photometry was produced! {n_files_matched} image(s) in "
+                f"{directory_with_images} were examined and every one of them was "
+                f"skipped. {where_to_look}"
+            )
+
+        ##
+        ## Done processing individual images, now combine them into one table
+        ##
+
+        # Combine all of the individual photometry tables into one.
+        # Attributes should survive intact assume all have same camera and observatory.
+        all_phot = vstack(phots)
+
+        # If requested, eliminate source not detected on every image by building
+        # a set of all the unique star_ids that were missing on at least one image.
+        if reject_unmatched and len(missing_sources) > 0:
+            uniques = set(missing_sources)
+
+            msg = f"  Removing {len(uniques)} sources not observed in every image ... "
+            # Purge the photometry table of all sources that were eliminated
+            # on at least one image
+            starid_to_remove = sorted([u for u in uniques if u in all_phot["star_id"]])
+            # add index to PhotometryData to speed up removal
+            all_phot.add_index("star_id")
+            # Remove the starid for objects not observed in every image
+            if starid_to_remove:
+                bad_rows = all_phot.loc_indices[starid_to_remove]
+                try:
+                    bad_rows = list(bad_rows)
+                except TypeError:
+                    bad_rows = [bad_rows]
+                all_phot.remove_indices("star_id")
+                all_phot.remove_rows(sorted(bad_rows))
+            # Drop index from PhotometryData to save memory
+            all_phot.remove_indices("star_id")
+            msg += "DONE."
+            multilogger.info(msg)
+
+        multilogger.info(
+            f"  DONE processing all matching images in {directory_with_images}"
+        )
+        if logfile is not None and not console_log:
+            print(f"  DONE processing all matching images in {directory_with_images}")
+        return all_phot
+    finally:
+        if fh is not None:
+            fh.flush()
+            fh.close()
+        # Remove only the handlers we added
+        _remove_our_handlers(multilogger)
 
 
 def find_too_close(sourcelist, aperture_rad, pixel_scale=None):

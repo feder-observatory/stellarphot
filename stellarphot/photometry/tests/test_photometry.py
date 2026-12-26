@@ -1532,6 +1532,52 @@ class TestAperturePhotometry:
         assert logfile.exists()
         assert "SKIPPING THIS IMAGE" in logfile.read_text()
 
+    def test_multi_image_photometry_removes_log_handlers_on_error(
+        self, tmp_path, monkeypatch, photometry_settings_for_test
+    ):
+        # Regression test for #735: when multi_image_photometry raised (here,
+        # no image matches object_of_interest), its log file handler stayed
+        # attached to the logger and the file stayed open until the next
+        # call. The handlers must be removed and the file closed on the
+        # error path too.
+        from stellarphot.photometry import photometry as phot_module
+
+        self._write_image_and_source_list(tmp_path, photometry_settings_for_test)
+
+        logging_settings = photometry_settings_for_test.logging_settings.model_copy()
+        logging_settings.console_log = False
+        logging_settings.logfile = "multi.log"
+        photometry_settings_for_test.logging_settings = logging_settings
+
+        captured = {}
+        real_add = phot_module._add_log_handlers
+
+        def capturing_add(logger, logfile, console_log):
+            handler = real_add(logger, logfile, console_log)
+            if logger.name == "multi_image_photometry":
+                captured["file_handler"] = handler
+            return handler
+
+        monkeypatch.setattr(phot_module, "_add_log_handlers", capturing_add)
+
+        with pytest.raises(RuntimeError, match="No images were processed"):
+            AperturePhotometry(settings=photometry_settings_for_test)(
+                tmp_path, object_of_interest="no such object"
+            )
+
+        multilogger = logging.getLogger("multi_image_photometry")
+        assert not [
+            handler
+            for handler in multilogger.handlers
+            if getattr(handler, "_stellarphot_handler", False)
+        ]
+        file_handler = captured["file_handler"]
+        assert file_handler is not None
+        assert file_handler.stream is None or file_handler.stream.closed
+        # The log file was flushed before closing, so it holds the start
+        # message even though the run raised.
+        assert "Starting photometry" in (tmp_path / "multi.log").read_text()
+
     def test_variable_aperture_fit_seed_uses_measured_fwhm(
         self, caplog, tmp_path, monkeypatch, photometry_settings_for_test
     ):
