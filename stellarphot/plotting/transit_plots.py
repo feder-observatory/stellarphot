@@ -223,6 +223,7 @@ def plot_transit_lightcurve(
     high=1.06,
     row_spacing=0.04,
     save_as=None,
+    observatory=None,
 ):
     """Plot a transit light curve in the layout TFOP SG1 asks for.
 
@@ -256,6 +257,12 @@ def plot_transit_lightcurve(
         The path of the file to save the plot to. By default the plot is saved
         in the current directory under a name made from the target, date,
         telescope and filter.
+
+    observatory : `stellarphot.settings.Observatory`, optional
+        The observatory the observations were made at. Its
+        ``TESS_telescope_code`` (or its name, if it has no code) is used in
+        the plot title and the default file name. Without it, the Feder
+        observatory text the plot has always used is kept.
 
     Returns
     -------
@@ -362,11 +369,24 @@ def plot_transit_lightcurve(
         c="r",
     )
 
+    # The planet number and observatory used to be hard-coded as ".01" and
+    # the Feder observatory, whatever was observed and wherever (#818).
+    # TOI objects from before planet_number existed, and callers that pass
+    # no observatory, keep the old text.
+    planet_number = getattr(tess_info, "planet_number", 1)
+    if observatory is None:
+        observatory_title = "Paul P. Feder Observatory 0.4m"
+        observatory_file = "Paul-P-Feder-0.4m"
+    else:
+        observatory_title = observatory.TESS_telescope_code or observatory.name
+        observatory_file = observatory_title.strip().replace(" ", "-")
+
     plt.ylim(low, high)
     plt.xlabel("Barycentric Julian Date (TDB)", fontname="Arial")
     plt.ylabel("Relative Flux (normalized)", fontname="Arial")
     plt.title(
-        f"TIC {tess_info.tic_id}.01   UT{date_obs}\nPaul P. Feder Observatory 0.4m "
+        f"TIC {tess_info.tic_id}.{planet_number:02d}   UT{date_obs}\n"
+        f"{observatory_title} "
         f"({phot_filter} filter, {exposure_time} exp, "
         f"fap {photometry['aperture'][0].value:.0f}"
         f"-{photometry['annulus_inner'][0].value:.0f}"
@@ -380,8 +400,8 @@ def plot_transit_lightcurve(
 
     if save_as is None:
         save_as = (
-            f"TIC{tess_info.tic_id}-01_{date_obs}_Paul-P-Feder-0.4m_"
-            f"{phot_filter}_lightcurve.png"
+            f"TIC{tess_info.tic_id}-{planet_number:02d}_{date_obs}_"
+            f"{observatory_file}_{phot_filter}_lightcurve.png"
         )
     else:
         Path(save_as).parent.mkdir(parents=True, exist_ok=True)

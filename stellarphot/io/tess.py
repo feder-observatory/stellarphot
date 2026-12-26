@@ -427,6 +427,10 @@ class TOI(BaseModel):
     tic_id : int
         The TIC ID of the target.
 
+    planet_number : int, optional
+        The planet number, e.g. 1 for ".01". Defaults to 1, so information
+        files written before this field existed still load.
+
     coord : `astropy.coordinates.SkyCoord`
         The coordinates of the target.
 
@@ -464,6 +468,7 @@ class TOI(BaseModel):
     model_config = MODEL_DEFAULT_CONFIGURATION
 
     tic_id: int
+    planet_number: int = 1
     coord: Annotated[SkyCoord, AstropyValidator]
     depth_ppt: float
     depth_error_ppt: float
@@ -530,6 +535,12 @@ class TOI(BaseModel):
             )
         planet = toi_entries[0]
 
+        # ExoFOP names the planet e.g. "TIC 236158940.01"; keep the planet
+        # number instead of assuming every TOI is ".01" (see #818). Fall
+        # back to 1 if the name is missing or has no such suffix.
+        name_match = re.search(r"\.(\d+)$", str(planet.get("name", "")))
+        planet_number = int(name_match.group(1)) if name_match else 1
+
         for magnitude in target_info["magnitudes"]:
             if magnitude["band"] == "TESS":
                 tess_mag = _exofop_float(magnitude["value"], "TESS magnitude")
@@ -544,6 +555,7 @@ class TOI(BaseModel):
 
         return cls(
             tic_id=tic_id,
+            planet_number=planet_number,
             coord=SkyCoord(
                 ra=_exofop_float(coordinates["ra"], "right ascension"),
                 dec=_exofop_float(coordinates["dec"], "declination"),

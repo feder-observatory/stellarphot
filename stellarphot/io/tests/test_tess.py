@@ -423,6 +423,21 @@ class TestTOIFromTicIdOffline:
         new_toi = TOI.model_validate_json(toi.model_dump_json())
         assert toi.coord.separation(new_toi.coord).arcsecond < 0.01
 
+    def test_from_tic_id_keeps_planet_number(self, mocker, tess_tic_expected_values):
+        # The planet number comes from the ExoFOP name, not an assumed
+        # ".01" (#818), and an information file written before the field
+        # existed still loads, with planet_number 1.
+        entry = TOI_PLANET_ENTRY | {"name": "TIC 236158940.02", "toi": "TOI 5868.02"}
+        payload = make_exofop_payload([{"prov": "toi", "prov_num": "1"}, entry])
+        self.patch_network(mocker, payload)
+
+        toi = TOI.from_tic_id(tess_tic_expected_values["tic_id"])
+        assert toi.planet_number == 2
+
+        old_style = toi.model_dump(mode="json")
+        del old_style["planet_number"]
+        assert TOI.model_validate(old_style).planet_number == 1
+
     def test_from_tic_id_only_uses_toi_provenance(
         self, mocker, tess_tic_expected_values
     ):
