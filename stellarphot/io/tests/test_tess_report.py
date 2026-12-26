@@ -55,12 +55,12 @@ def star_coord(photometry, star_id=1):
     return SkyCoord(row["ra"], row["dec"])
 
 
-def write_tic_info(coord, path, epoch=2459817):
+def write_tic_info(coord, path, epoch=2459817, period=3 * u.day):
     """
     Write a TIC info file.
 
-    The period is 3 days, and the epoch and the period are each uncertain by
-    0.001 days.
+    The period is 3 days unless one is given, and the epoch and the period are
+    each uncertain by 0.001 days.
     """
     toi = TOI(
         tic_id=TIC_ID,
@@ -71,7 +71,7 @@ def write_tic_info(coord, path, epoch=2459817):
         duration_error=0.1 * u.hour,
         epoch=Time(epoch, format="jd", scale="tdb"),
         epoch_error=0.001 * u.day,
-        period=3 * u.day,
+        period=period,
         period_error=0.001 * u.day,
         tess_mag=10,
         tess_mag_error=0.01,
@@ -382,6 +382,20 @@ def test_predicted_transit(photometry, tmp_path):
 
     assert predicted.tdb.jd == pytest.approx(2458353.75, abs=1e-8)
     assert error.to_value(u.min) == pytest.approx(1440 * 0.001 * np.sqrt(101))
+
+
+def test_predicted_transit_is_found_from_bjd(photometry, tmp_path):
+    # The light curve plot finds the transit nearest the first image from its
+    # bjd, so the notes must too. date-obs is 6.6 minutes earlier, which here
+    # is on the other side of halfway between two transits.
+    paths = write_inputs(photometry, tmp_path)
+    period = 0.5 * u.day
+    epoch = photometry.bjd.min() - period / 2 - 3 * u.min
+    write_tic_info(star_coord(photometry), paths[1], epoch=epoch.jd, period=period)
+
+    predicted, _ = TessReport.from_files(*paths).predicted_transit()
+
+    assert predicted.tdb.jd == pytest.approx((epoch + period).jd, abs=1e-8)
 
 
 def test_email_subject(photometry, tmp_path):
