@@ -244,6 +244,12 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
++ ``plot_transit_lightcurve()`` no longer hard-codes planet ``.01`` and the
+  Feder observatory in its title and default file name. The planet number
+  comes from the new ``TOI.planet_number`` field (filled in by
+  ``TOI.from_tic_id`` from the ExoFOP name, defaulting to 1 so older
+  information files still load), and a new optional ``observatory``
+  argument supplies the telescope code or name. [#818]
 + ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
   instead of raising ``AttributeError``, and raises a clear ``ValueError``
   when the frame size is unknown. [#812]
