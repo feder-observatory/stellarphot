@@ -7,6 +7,7 @@ from astropy.nddata import CCDData
 from astropy.stats import gaussian_sigma_to_fwhm
 from astropy.table import QTable
 from astropy.utils.data import get_pkg_data_path
+from photutils.utils.exceptions import NoDetectionsWarning
 
 from stellarphot import SourceListData
 from stellarphot.photometry import compute_fwhm, fast_fwhm_from_image, source_detection
@@ -267,6 +268,34 @@ def test_detect_source_finds_both_stars_of_a_close_pair():
 def test_detect_source_bad_input():
     with pytest.raises(ValueError, match="ccd must be a numpy array or CCDData object"):
         source_detection(None)
+
+
+@pytest.mark.parametrize("padding", [0, 5])
+@pytest.mark.parametrize("find_fwhm", [True, False])
+def test_detect_source_no_sources(padding, find_fwhm):
+    # Regression test for #792: photutils returns None when no sources are
+    # found, which used to raise TypeError. An empty SourceListData with
+    # the usual columns should be returned instead.
+    with pytest.warns(NoDetectionsWarning, match="No sources were found"):
+        found_sources = source_detection(
+            np.zeros((50, 50)),
+            fwhm=5,
+            stddev=1.0,
+            sky_per_pix_avg=0,
+            find_fwhm=find_fwhm,
+            padding=padding,
+        )
+    assert isinstance(found_sources, SourceListData)
+    assert len(found_sources) == 0
+    for column in ("star_id", "xcenter", "ycenter", "ra", "dec", "width"):
+        assert column in found_sources.colnames
+
+
+def test_fast_fwhm_no_sources():
+    # A blank frame reaches source_detection through fast_fwhm_from_image;
+    # it should report NaN rather than raising TypeError (#792).
+    with pytest.warns(NoDetectionsWarning, match="No sources were found"):
+        assert np.isnan(fast_fwhm_from_image(np.zeros((200, 200)), fwhm_estimate=8))
 
 
 @pytest.mark.parametrize(
