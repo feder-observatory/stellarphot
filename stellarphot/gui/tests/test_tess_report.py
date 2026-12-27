@@ -1,3 +1,4 @@
+import html
 from contextlib import chdir
 from pathlib import Path
 
@@ -218,11 +219,24 @@ def test_observation_notes_form(notes_form):
     assert "5. No NEBcheck performed" in shown
 
 
-def test_own_words_in_a_box_with_choices(notes_form):
-    # TFOP SG1 has more ways to describe the coverage than the choices listed,
-    # such as "a gapped full", so the box must take text that is not a choice.
-    type_in(notes_form, coverage="a gapped nominal full")
-    assert " observed a gapped nominal full on " in written_notes(notes_form)
+def test_coverage_and_what_was_detected(notes_form):
+    # The coverage is one of three choices, and the two tick boxes add the words
+    # TFOP SG1 allows before it. What was detected can be in the student's own
+    # words, so that box must take text that is not one of its choices.
+    assert notes_form.ui.di_widgets["coverage"].options == ("full", "ingress", "egress")
+    type_in(notes_form, gapped=True, nominal=True, event="partial event")
+    text = written_notes(notes_form)
+    assert " observed a gapped nominal full on " in text
+    assert " ppt partial event using " in text
+
+
+def test_every_box_has_help(notes_form):
+    # The help is only on the form, so each box needs hover text, and a mark
+    # after its title, with the same text, to show that there is help.
+    for name, box in notes_form.ui.di_widgets.items():
+        assert box.tooltip, name
+        mark = f'<span title="{html.escape(box.tooltip)}">&#9432;</span>'
+        assert mark in notes_form.ui.di_boxes[name].html_title.value
 
 
 @pytest.mark.parametrize(
