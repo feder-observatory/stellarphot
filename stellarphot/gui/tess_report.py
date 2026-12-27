@@ -132,15 +132,50 @@ class FieldImages:
 
 
 class _NotesFields(BaseModel):
-    """The boxes of the notes form, in the order they are shown."""
+    """The boxes of the notes form, in order; each ``tooltip`` is plain text."""
 
     observers: str = Field(
         "",
         title="Observers/observatory",
-        json_schema_extra={"placeholder": "for example: Ann Lee and Matt Craig/Feder"},
+        json_schema_extra={
+            "tooltip": (
+                "First and last names of the observers, a slash, then the "
+                "observatory's short name. SG1 needs a named person to ask later, so "
+                'not "we" or only a team name.'
+            ),
+            "placeholder": "for example: Ann Lee and Matt Craig/Feder",
+        },
     )
-    coverage: str = Field(
-        "a full", title="Observed", examples=["a full", "an ingress", "an egress"]
+    coverage: Literal["full", "ingress", "egress"] = Field(
+        "full",
+        title="Observed",
+        json_schema_extra={
+            "tooltip": (
+                "How much of the predicted transit the night covered: all of it, only"
+                " its start (ingress) or only its end (egress)."
+            ),
+        },
+    )
+    gapped: bool = Field(
+        False,
+        title="Gapped",
+        json_schema_extra={
+            "tooltip": "Tick if there is any break in the data.",
+            "indent": False,
+        },
+    )
+    nominal: bool = Field(
+        False,
+        title="Nominal",
+        json_schema_extra={
+            "tooltip": (
+                "Tick only if you saw a different part of the transit than was "
+                "predicted, e.g. only a late ingress when a full was predicted. Leave"
+                " Observed at what was predicted. Not for a full transit that is just"
+                " early or late."
+            ),
+            "indent": False,
+        },
     )
     predicted_tc: str = Field(
         "",
@@ -149,13 +184,34 @@ class _NotesFields(BaseModel):
             "This and its uncertainty come from your TIC info file. Use the "
             "ones on the TESS Transit Finder (TTF) if they differ."
         ),
-        json_schema_extra={"continuous_update": False},
+        json_schema_extra={
+            "tooltip": (
+                "The predicted middle of the transit. If you have typed in a measured"
+                " Tc, press Enter after changing this to redo the minutes early or "
+                "late."
+            ),
+            "continuous_update": False,
+        },
     )
-    tc_error: str = Field("", title="Its uncertainty (minutes)")
+    tc_error: str = Field(
+        "",
+        title="Its uncertainty (minutes)",
+        json_schema_extra={
+            "tooltip": (
+                "The number of sigma is the minutes early or late divided by this."
+            ),
+        },
+    )
     measured_tc: str = Field(
         "",
         title="Measured Tc",
         json_schema_extra={
+            "tooltip": (
+                "From the legend of your light curve plot; press Enter to work out "
+                "the minutes early or late. A Tc in [square brackets] was not "
+                "measured: run Second exoplanet model fit again with "
+                "keep_transit_time_fixed=False, or type N/A and why."
+            ),
             "placeholder": (
                 "Tc from the legend of your light curve plot, or N/A and why"
             ),
@@ -163,33 +219,92 @@ class _NotesFields(BaseModel):
         },
     )
     direction: Literal["on-time", "early", "late"] = Field(
-        "late", title="The event was"
+        "late",
+        title="The event was",
+        json_schema_extra={
+            "tooltip": (
+                "Compared with the predicted Tc. Filled in from the measured Tc; "
+                "without one, choose it yourself."
+            ),
+        },
     )
     minutes: str = Field(
         "",
         title="Minutes early or late",
-        json_schema_extra={"placeholder": "not needed if on-time"},
+        json_schema_extra={
+            "tooltip": (
+                "Filled in from the measured Tc. Without one, measure on the plot "
+                "from the predicted Tc to the middle of the dip (0.01 days is 14.4 "
+                "minutes), or compare your ingress or egress time with the TTF."
+            ),
+            "placeholder": "not needed if on-time",
+        },
     )
     depth: str = Field(
-        "", title="Depth (ppt)", json_schema_extra={"placeholder": "for example: 18"}
+        "",
+        title="Depth (ppt)",
+        json_schema_extra={
+            "tooltip": (
+                "1000 times the (Rp/R*)^2 in the plot legend; at most one decimal "
+                "place, usually none above 5 ppt. In [square brackets] there, the "
+                "depth was held fixed, not measured."
+            ),
+            "placeholder": "for example: 18",
+        },
     )
     event: str = Field(
-        "event", title="What was detected", examples=["event", "ingress", "egress"]
+        "event",
+        title="What was detected",
+        examples=["event", "ingress", "egress"],
+        json_schema_extra={
+            "tooltip": (
+                "event, ingress or egress, or your own words (clear the box to see "
+                "the choices). If the detection is not clear, edit the text afterward"
+                ' to put "possibly", "likely" or "tentatively" before "detected".'
+            ),
+        },
     )
     neighbor: str = Field(
         "",
         title="Neighbor in the aperture",
         json_schema_extra={
-            "placeholder": 'empty if none, or for example: dT=3.1 neighbor 1" SW'
+            "tooltip": (
+                "Leave empty only after checking no other star is in the aperture. "
+                "Else give its dT (TESS magnitudes fainter), distance and direction, "
+                "from the Aladin tool linked from the TTF."
+            ),
+            "placeholder": 'empty if none, or for example: dT=3.1 neighbor 1" SW',
         },
     )
-    aperture: str = Field("", title="Aperture radius (arcsec)")
-    fwhm: str = Field("", title="Typical FWHM (arcsec)")
-    neb_check: str = Field("No NEBcheck performed", title="NEB check")
+    aperture: str = Field(
+        "",
+        title="Aperture radius (arcsec)",
+        json_schema_extra={
+            "tooltip": "The target's median over the night, from your photometry.",
+        },
+    )
+    fwhm: str = Field(
+        "",
+        title="Typical FWHM (arcsec)",
+        json_schema_extra={
+            "tooltip": "The target's median over the night, from your photometry.",
+        },
+    )
+    neb_check: str = Field(
+        "No NEBcheck performed",
+        title="NEB check",
+        json_schema_extra={
+            "tooltip": (
+                "If you checked, name the stars NOT cleared, e.g. NEBcheck stars not "
+                "cleared: TIC 123456789, or NEBcheck stars not cleared: none."
+            ),
+        },
+    )
     remarks: str = Field(
         "",
         title="Anything else (optional)",
         json_schema_extra={
+            "tooltip": "Added as a last paragraph, after the numbered items.",
             "placeholder": "for example: clouds, data left out, how the fit was done",
             "autoui": "ipywidgets.Textarea",
         },
@@ -197,7 +312,10 @@ class _NotesFields(BaseModel):
     toi_number: str = Field(
         "",
         title="TOI number (for the subject)",
-        json_schema_extra={"placeholder": "for example: 5338"},
+        json_schema_extra={
+            "tooltip": "Used only in the subject line. Type it in if the box is empty.",
+            "placeholder": "for example: 5338",
+        },
     )
 
 
@@ -257,9 +375,12 @@ class ObservationNotes:
             show_description=False,
         )
         self.ui.is_valid.layout.display = "none"
-        # Wide enough for the hints in the empty boxes.
-        for box in self.ui.di_widgets.values():
+        # Wide enough for the hints in the empty boxes. The mark after a title
+        # shows that the box has help.
+        for name, box in self.ui.di_widgets.items():
             box.layout.width = "450px"
+            mark = f' <span title="{html.escape(box.tooltip)}">&#9432;</span>'
+            self.ui.di_boxes[name].title += mark
         for time in ("measured_tc", "predicted_tc"):
             self.ui.di_widgets[time].observe(self._time_changed, names="value")
         self.write_button = ipw.Button(

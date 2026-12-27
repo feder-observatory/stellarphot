@@ -416,7 +416,7 @@ def test_email_subject(photometry, tmp_path):
 # What a student might put in the notes form, with made-up names.
 NOTES = dict(
     observers="Ann Lee and Sam Roe/Feder",
-    coverage="a full",
+    coverage="full",
     date="20180823",
     passband="SR",
     direction="late",
@@ -436,6 +436,9 @@ NOTES = dict(
 @pytest.mark.parametrize(
     "changes,expected",
     [
+        # The article follows the first word that describes the coverage.
+        (dict(coverage="ingress"), " observed an ingress on "),
+        (dict(coverage="egress", gapped=True), " observed a gapped egress on "),
         # An event on time has no minutes or sigma.
         (dict(direction="on-time", minutes=""), "detected an on-time 18 ppt event"),
         # A neighbor box with only spaces in it is an empty one.
@@ -452,9 +455,10 @@ NOTES = dict(
         # Anything left empty is marked, so that it is easy to find and fill in.
         (dict(minutes="", depth=""), "a [minutes] min ([sigma]σ) late [depth] ppt"),
         (dict(observers=" "), "[observers/observatory] observed a full"),
+        (dict(coverage=" ", gapped=True), " observed a gapped [coverage] on "),
         (dict(measured_tc=""), "4. Measured Tc = [measured Tc]\n"),
         # Minutes that are not a number are kept, but have no sigma.
-        (dict(minutes="about 30"), "a about 30 min ([sigma]σ) late"),
+        (dict(minutes="about 30"), "an about 30 min ([sigma]σ) late"),
         # With no uncertainty of the prediction there is no sigma.
         (dict(tc_error="0"), "a 28 min ([sigma]σ) late"),
         # A large number of sigma is written out in full.

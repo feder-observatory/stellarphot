@@ -504,9 +504,9 @@ def minutes_late(measured_tc, predicted_tc):
     return (days * u.day).to_value(u.min)
 
 
-def _article(number):
-    """The "a" or "an" before a number in digits ("8", "11", "18" take "an")."""
-    return "an" if re.match(r"8|(11|18)(\.|$)", number) else "a"
+def _article(text):
+    """The "a" or "an" before a word or a number in digits ("8", "11", "18")."""
+    return "an" if re.match(r"[aeiou]|8|(11|18)(\.|$)", text) else "a"
 
 
 def observation_notes(
@@ -526,6 +526,8 @@ def observation_notes(
     predicted_tc,
     measured_tc,
     neb_check,
+    gapped=False,
+    nominal=False,
     remarks="",
 ):
     """
@@ -537,7 +539,7 @@ def observation_notes(
         The observers and the observatory, e.g. "Ann Lee and Sam Roe/Feder".
 
     coverage : str
-        How much of the transit was observed, e.g. "a full" or "an egress".
+        How much of the transit was observed: "full", "ingress" or "egress".
 
     date : str
         The UT date of the first image, as YYYYMMDD.
@@ -580,6 +582,12 @@ def observation_notes(
     neb_check : str
         What was done to check for nearby eclipsing binaries.
 
+    gapped : bool, optional
+        Whether there is a break in the data.
+
+    nominal : bool, optional
+        Whether a different part of the transit was seen than was predicted.
+
     remarks : str, optional
         Anything else, added as a last paragraph.
 
@@ -598,6 +606,7 @@ def observation_notes(
     the minutes early or late divided by ``tc_error``; it is left to fill in
     if either is not a number or ``tc_error`` is zero.
     """
+    coverage = "gapped " * gapped + "nominal " * nominal + _filled(coverage, "coverage")
     if direction == "on-time":
         timing = "an on-time"
     else:
@@ -624,7 +633,7 @@ def observation_notes(
         target_aperture = f'an uncontaminated {aperture}" target aperture'
     lines = [
         f"{_filled(observers, 'observers/observatory')} observed "
-        f"{_filled(coverage, 'coverage')} on {date} in {passband} and detected "
+        f"{_article(coverage)} {coverage} on {date} in {passband} and detected "
         f"{timing} {_filled(depth, 'depth')} ppt {_filled(event, 'event')} using "
         f"{target_aperture}.",
         "",
