@@ -420,6 +420,8 @@ class TestTOIFromTicIdOffline:
         assert toi.period_error == 1.8e-05 * u.day
         assert toi.tess_mag == pytest.approx(11.3283)
         assert toi.tess_mag_error == pytest.approx(0.0145)
+        # Kept without the "TOI" that ExoFOP puts in front of it.
+        assert toi.toi_number == "5868.01"
 
         # Offline version of the round-trip regression test for #427
         new_toi = TOI.model_validate_json(toi.model_dump_json())

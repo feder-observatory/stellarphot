@@ -479,6 +479,9 @@ class TOI(BaseModel):
 
     tess_mag_error : float
         The error in the TESS magnitude of the target.
+
+    toi_number : str, optional
+        The number of the TOI with its planet, e.g. "5868.01".
     """
 
     model_config = MODEL_DEFAULT_CONFIGURATION
@@ -495,6 +498,7 @@ class TOI(BaseModel):
     period_error: Annotated[QuantityType, WithPhysicalType("time")]
     tess_mag: float
     tess_mag_error: float
+    toi_number: str = ""
 
     @classmethod
     def from_tic_id(cls, tic_id):
@@ -583,6 +587,8 @@ class TOI(BaseModel):
             period_error=_exofop_float(planet["per_e"], "period error") * u.day,
             tess_mag=tess_mag,
             tess_mag_error=tess_mag_error,
+            # ExoFOP gives the name as, e.g., "TOI 5868.01".
+            toi_number=(planet.get("toi") or "").removeprefix("TOI").strip(),
         )
 
     def transit_time_for_observation(self, obs_times):

@@ -188,6 +188,8 @@ def test_observation_notes_form(notes_form):
     assert start["fwhm"] == "3.5"
     assert start["predicted_tc"] == "8353.7500"
     assert start["tc_error"] == "14.5"
+    # The TOI number is in the TIC info file, so it is not typed below.
+    assert start["toi_number"] == "5338.01"
     # Where the prediction came from is said beside its box.
     assert "TESS Transit Finder" in notes_form.ui.di_boxes["predicted_tc"].description
 
@@ -196,7 +198,6 @@ def test_observation_notes_form(notes_form):
         notes_form,
         observers="Ann Lee and Sam Roe/Feder",
         depth="18",
-        toi_number="5338",
         measured_tc="2458353.76",
     )
     text = written_notes(notes_form)

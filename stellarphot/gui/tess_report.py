@@ -222,7 +222,8 @@ class ObservationNotes:
     Notes
     -----
     The aperture radius, star width and predicted mid-transit time, with its
-    uncertainty, start with the values from the files of the report. TFOP SG1
+    uncertainty, start with the values from the files of the report, as does
+    the TOI number if the TIC info file has it. TFOP SG1
     asks for the predicted time and uncertainty shown on the TESS Transit
     Finder, which can differ from those of the TIC info file. When the
     measured or the predicted mid-transit time is typed in, the minutes early
@@ -244,6 +245,7 @@ class ObservationNotes:
             tc_error=np.format_float_positional(
                 tc_error.to_value("min"), precision=3, fractional=False, trim="-"
             ),
+            toi_number=report.toi.toi_number,
         )
         # The form's own save buttons would not write the notes file, and its
         # mark for valid values says nothing when any text is valid.
