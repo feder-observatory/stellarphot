@@ -104,10 +104,12 @@ def _make_model(binned, midpoint, model_options=None):
     return mod
 
 
-def _plot_night(model_options=None, **kwargs):
+def _plot_night(model_options=None, planet_number=None, **kwargs):
     # Draw the transit plot of the test night and return the axes, the
     # photometry and the model.
     photometry, binned, tess_info, midpoint = _make_night()
+    if planet_number is not None:
+        tess_info.planet_number = planet_number
     mod = _make_model(binned, midpoint, model_options=model_options)
     plot_transit_lightcurve(photometry, mod, tess_info, _BIN_SIZE, **kwargs)
     ax = matplotlib.pyplot.gcf().axes[0]
@@ -218,3 +220,37 @@ def test_save_as_saves_plot_only_at_that_path(tmp_path, saved_plot):
 
     assert save_as.parent.is_dir()
     saved_plot.assert_called_once_with(str(save_as), facecolor="w")
+
+
+@pytest.mark.parametrize(
+    "observatory, title_text, file_text",
+    [
+        (
+            SimpleNamespace(name="Some Observatory", TESS_telescope_code="XYZ"),
+            "XYZ",
+            "XYZ",
+        ),
+        (
+            SimpleNamespace(name="Some Observatory", TESS_telescope_code=None),
+            "Some Observatory",
+            "Some-Observatory",
+        ),
+    ],
+)
+def test_title_and_default_name_use_planet_number_and_observatory(
+    saved_plot, observatory, title_text, file_text
+):
+    # The planet number and observatory are not always ".01" at Feder (#818):
+    # both the title and the default file name must follow the TOI and the
+    # observatory given, using the telescope code when there is one and the
+    # observatory name when there is not.
+    ax, _, _ = _plot_night(planet_number=2, observatory=observatory)
+
+    title = ax.get_title()
+    assert "TIC 123456789.02" in title
+    assert title_text in title
+    assert "Feder" not in title
+    saved_plot.assert_called_once_with(
+        f"TIC123456789-02_2023-02-25_{file_text}_rp_lightcurve.png",
+        facecolor="w",
+    )
