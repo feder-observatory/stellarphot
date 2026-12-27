@@ -455,6 +455,7 @@ NOTES = dict(
         # Anything left empty is marked, so that it is easy to find and fill in.
         (dict(minutes="", depth=""), "a [minutes] min ([sigma]σ) late [depth] ppt"),
         (dict(observers=" "), "[observers/observatory] observed a full"),
+        (dict(coverage=" ", gapped=True), " observed a gapped [coverage] on "),
         (dict(measured_tc=""), "4. Measured Tc = [measured Tc]\n"),
         # Minutes that are not a number are kept, but have no sigma.
         (dict(minutes="about 30"), "an about 30 min ([sigma]σ) late"),

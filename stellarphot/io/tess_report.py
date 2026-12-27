@@ -606,7 +606,7 @@ def observation_notes(
     the minutes early or late divided by ``tc_error``; it is left to fill in
     if either is not a number or ``tc_error`` is zero.
     """
-    coverage = "gapped " * gapped + "nominal " * nominal + coverage
+    coverage = "gapped " * gapped + "nominal " * nominal + _filled(coverage, "coverage")
     if direction == "on-time":
         timing = "an on-time"
     else:
