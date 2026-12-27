@@ -457,7 +457,7 @@ class TessReport:
 
     def plot_comparison_lightcurves(self, star_ids, offset):
         """
-        Plot the airmass-detrended light curves of comparison stars.
+        Plot the light curves of comparison stars in the report's passband.
 
         Parameters
         ----------
@@ -471,10 +471,6 @@ class TessReport:
         -------
         `matplotlib.figure.Figure`
             The figure with the plot.
-
-        Notes
-        -----
-        Only the images in the report's passband are plotted.
         """
         return plot_comparison_lightcurves(
             self._night(), star_ids, self.toi, offset=offset

@@ -401,21 +401,14 @@ def plot_transit_lightcurve(
 
 
 def _detrended_flux(photometry, star_id):
-    """
-    The relative flux of a star with its trend with airmass removed, divided
-    by its median.
-
-    The trend is the slope of a straight line fit by least squares to the flux
-    as a function of airmass.
-    """
+    """Relative flux of a star, airmass-detrended and divided by its median."""
     rows = photometry["star_id"] == star_id
-    flux = np.asarray(photometry["relative_flux"][rows], dtype=float)
-    airmass = np.asarray(photometry["airmass"][rows], dtype=float)
-    airmass = airmass - np.mean(airmass)
-    spread = np.sum(airmass**2)
+    flux = np.asarray(photometry["relative_flux"][rows])
+    airmass = np.asarray(photometry["airmass"][rows])
     # With every image at the same airmass there is no trend to fit.
-    if spread > 0:
-        flux = flux - np.sum(airmass * flux) / spread * airmass
+    if np.ptp(airmass) > 0:
+        slope = np.polyfit(airmass, flux, 1)[0]
+        flux = flux - slope * (airmass - np.mean(airmass))
     return flux / np.median(flux)
 
 
