@@ -75,6 +75,7 @@ def write_tic_info(coord, path, epoch=2459817, period=3 * u.day):
         period_error=0.001 * u.day,
         tess_mag=10,
         tess_mag_error=0.01,
+        toi_number="5338.01",
     )
     path.write_text(toi.model_dump_json())
 
@@ -400,9 +401,8 @@ def test_predicted_transit_is_found_from_bjd(photometry, tmp_path):
 
 def test_email_subject(photometry, tmp_path):
     # The subject line of the report email has a fixed layout. The TOI number
-    # is not in any of the files, so it is left to fill in if it is not given.
-    # It may be typed with "TOI" before it, and a planet number typed after it
-    # is kept as it was typed.
+    # is left to fill in if it is not given. It may be typed with "TOI" before
+    # it, and a planet number typed after it is kept as it was typed.
     report = night_with_transit(photometry, tmp_path)
 
     start = f"TIC {TIC_ID}.01 (TOI-"
