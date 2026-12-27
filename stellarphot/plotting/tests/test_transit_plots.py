@@ -5,11 +5,14 @@ import matplotlib
 import numpy as np
 import pytest
 from astropy import units as u
-from astropy.table import QTable
+from astropy.table import QTable, vstack
 from astropy.time import Time
 from astropy.timeseries import TimeSeries, aggregate_downsample
 
-from stellarphot.plotting import plot_transit_lightcurve
+from stellarphot.plotting import (
+    plot_comparison_lightcurves,
+    plot_transit_lightcurve,
+)
 
 pytest.importorskip("pytransit")
 pytest.importorskip("lmfit")
@@ -218,3 +221,58 @@ def test_save_as_saves_plot_only_at_that_path(tmp_path, saved_plot):
 
     assert save_as.parent.is_dir()
     saved_plot.assert_called_once_with(str(save_as), facecolor="w")
+
+
+def _make_comparison_night():
+    # The test night with three stars, whose fluxes have different sizes and
+    # scatters. The rows are grouped by star, with the times of each star
+    # running backward.
+    photometry, _, tess_info, midpoint = _make_night()
+    stars = []
+    for star_id, level in [(12, 0.5), (3, 2.0), (7, 1.0)]:
+        star = photometry[::-1]
+        star["star_id"] = star_id
+        noise = star_id / 1000 * (-1.0) ** np.arange(_N_POINTS)
+        star["relative_flux"] = level * (1 + noise)
+        stars.append(star)
+    return vstack(stars), tess_info, midpoint
+
+
+def test_comparison_lightcurves_are_scaled_and_offset():
+    # Each chosen star is scaled to 1 and shifted up by one more offset than
+    # the star before it, in order of star number, whatever order they are
+    # given in. The legend has the star's name in the field image and the
+    # scatter of its scaled curve. No figure is left open in pyplot, since the
+    # plot is redrawn many times while the stars are being chosen.
+    photometry, tess_info, _ = _make_comparison_night()
+
+    fig = plot_comparison_lightcurves(photometry, [12, 3], tess_info, offset=0.1)
+
+    assert matplotlib.pyplot.get_fignums() == []
+    curves = fig.axes[0].get_lines()
+    assert len(curves) == 2
+    for i, (curve, star_id) in enumerate(zip(curves, [3, 12], strict=True)):
+        scatter = star_id / 1000
+        assert curve.get_label().startswith(f"C{star_id} ")
+        assert _legend_rms(curve.get_label()) == pytest.approx(scatter, abs=1e-5)
+        assert np.median(curve.get_ydata()) == pytest.approx(1 + 0.1 * i)
+        assert np.std(curve.get_ydata()) == pytest.approx(scatter)
+        assert curve.get_xdata().min() == pytest.approx(_START_BJD - 2400000)
+
+
+def test_comparison_lightcurves_match_the_transit_plot():
+    # The two plots go in the same report, so the title, the time axis and the
+    # predicted ingress and egress must be the same in both.
+    photometry, tess_info, midpoint = _make_comparison_night()
+    main_ax, _, _ = _plot_night()
+
+    ax = plot_comparison_lightcurves(photometry, [3, 7], tess_info).axes[0]
+
+    assert ax.get_title() == main_ax.get_title()
+    assert ax.get_xlabel() == main_ax.get_xlabel()
+    assert [t.get_text() for t in ax.texts] == [t.get_text() for t in main_ax.texts]
+    lines = [line.get_segments()[0][0, 0] for line in ax.collections]
+    half = _DURATION.value / 2
+    np.testing.assert_allclose(
+        lines, midpoint.jd - 2400000 + np.array([-half, half]), rtol=0, atol=1e-6
+    )

@@ -1,6 +1,6 @@
 """
-Make the seeing profile, image copy and notes for a TESS report and list the
-report's files.
+Make the seeing profile, comparison star light curves, image copy and notes for
+a TESS report and list the report's files.
 
 The notebook ``tess-report-files.ipynb`` uses this. The parts of it that need
 widgets are in `stellarphot.gui.tess_report`.
@@ -26,7 +26,8 @@ from pydantic import ValidationError
 from stellarphot import PhotometryData, SourceListData
 from stellarphot.io.tess import TOI, TessSubmission, tess_report_folder
 from stellarphot.photometry import CenterAndProfile
-from stellarphot.plotting import seeing_plot
+from stellarphot.plotting import plot_comparison_lightcurves, seeing_plot
+from stellarphot.plotting.transit_plots import _scaled_flux
 from stellarphot.settings import PhotometryApertures
 
 __all__ = [
@@ -44,6 +45,9 @@ TARGET_LIMIT = 3 * u.arcsec
 # radius of where the photometry measured the target. Both are centroids of the
 # same star, so they normally agree to well under a pixel.
 CENTER_LIMIT = 0.5
+# How many comparison stars are chosen to start with for the plot of their
+# light curves.
+N_DEFAULT_COMPARISONS = 5
 
 
 class ReportProblem(Exception):
@@ -189,10 +193,19 @@ class TessReport:
         )
 
     @property
+    def comparison_stars(self):
+        """
+        The ``star_id`` of each comparison star the relative flux used in the
+        report's passband, sorted.
+        """
+        night = self._night()
+        used = night["used_as_comparison"]
+        return sorted({int(star) for star in night["star_id"][used]})
+
+    @property
     def n_comparisons(self):
         """The number of comparison stars the relative flux used."""
-        used = self.photometry["used_as_comparison"]
-        return len(set(self.photometry["star_id"][used]))
+        return len(self.comparison_stars)
 
     def copy_image(self):
         """
@@ -221,13 +234,14 @@ class TessReport:
             shutil.copyfileobj(source, copy)
         return path
 
+    def _night(self):
+        """The rows of the photometry in the report's passband."""
+        return self.photometry[self.photometry["passband"] == self.names.filter]
+
     def _night_of_target(self):
         """The rows of the photometry for the target, in the report's passband."""
-        photometry = self.photometry
-        return photometry[
-            (photometry["star_id"] == self.target_row["star_id"])
-            & (photometry["passband"] == self.names.filter)
-        ]
+        night = self._night()
+        return night[night["star_id"] == self.target_row["star_id"]]
 
     def _median_on_sky(self, column):
         """Median over the night of a length measured on the target, in arcsec."""
@@ -393,9 +407,78 @@ class TessReport:
         fig.savefig(path, facecolor="w")
         return path
 
+    def default_comparison_stars(self):
+        """
+        The comparison stars to plot unless others are chosen.
+
+        Returns
+        -------
+        list of int
+            The ``star_id`` of the five comparison stars closest in brightness
+            to the target, sorted, or of all of them if fewer were used.
+
+        Notes
+        -----
+        The brightness is the median of the net counts over the night, in the
+        passband of the report, and stars are compared by their difference in
+        magnitude from the target. Only stars that the relative flux used are
+        chosen.
+        """
+        night = self._night()
+
+        def brightness(star_id):
+            counts = night["aperture_net_cnts"][night["star_id"] == star_id]
+            return -2.5 * np.log10(np.nanmedian(counts.value))
+
+        target = brightness(self.target_row["star_id"])
+        closest = sorted(
+            self.comparison_stars, key=lambda star: abs(brightness(star) - target)
+        )
+        return sorted(closest[:N_DEFAULT_COMPARISONS])
+
+    def comparison_offset(self, star_ids):
+        """
+        A distance between light curves that keeps those of the stars apart.
+
+        Parameters
+        ----------
+        star_ids : iterable of int
+            The ``star_id`` of each star.
+
+        Returns
+        -------
+        float
+            Four times the largest scatter of the scaled light curves of the
+            stars, rounded up to a multiple of 0.01.
+        """
+        night = self._night()
+        scatter = max(np.std(_scaled_flux(night, star)) for star in star_ids)
+        return float(np.ceil(400 * scatter) / 100)
+
+    def plot_comparison_lightcurves(self, star_ids, offset):
+        """
+        Plot the light curves of comparison stars in the report's passband.
+
+        Parameters
+        ----------
+        star_ids : iterable of int
+            The ``star_id`` of each star to plot.
+
+        offset : float
+            The vertical distance between the light curves of adjacent stars.
+
+        Returns
+        -------
+        `matplotlib.figure.Figure`
+            The figure with the plot.
+        """
+        return plot_comparison_lightcurves(
+            self._night(), star_ids, self.toi, offset=offset
+        )
+
     def files(self):
         """
-        The eight files of the report, whether or not they have been made.
+        The nine files of the report, whether or not they have been made.
 
         Returns
         -------
@@ -410,11 +493,16 @@ class TessReport:
             (names.measurements, "Measurements table", relative_flux),
             (names.aperture_locations, "Aperture locations", relative_flux),
             (names.lightcurve, "Transit light curve plot", light_curve),
+            (
+                names.compstar_lightcurves,
+                "Comparison star light curves",
+                "This notebook, step 6",
+            ),
             (names.seeing_profile, "Seeing profile", "This notebook, step 4"),
             (names.field_image, "Field image", "This notebook, step 5"),
             (names.field_image_zoom, "Zoomed-in field image", "This notebook, step 5"),
             (names.plate_solved_image, "Plate-solved image", "This notebook, step 3"),
-            (names.notes, "Notes (text of the email)", "This notebook, step 6"),
+            (names.notes, "Notes (text of the email)", "This notebook, step 7"),
         ]
         return [(self.folder / name, *rest) for name, *rest in files]
 

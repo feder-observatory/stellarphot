@@ -49,6 +49,26 @@ def labeled_photometry():
     return photometry
 
 
+def photometry_with_seven_comparisons():
+    """
+    The sample photometry with every star but the target used as a comparison.
+
+    The target has 1000 counts. Star 12 is closer to it in magnitude than star
+    15 is, though farther from it in counts, and star 18 is much brighter. The
+    flux of star 6 is 0.9% above and below its median in the two images, and that
+    of the other stars is constant.
+    """
+    photometry = labeled_photometry()
+    counts = {1: 1000, 2: 1000, 4: 1100, 6: 900, 9: 1200, 12: 1800, 15: 500, 18: 10000}
+    for star, count in counts.items():
+        rows = photometry["star_id"] == star
+        photometry["aperture_net_cnts"][rows] = count * u.adu
+        photometry["relative_flux"][rows] = count / 10000
+    photometry["relative_flux"][photometry["star_id"] == 6] = [0.09081, 0.08919]
+    photometry["used_as_comparison"] = photometry["star_id"] != 1
+    return photometry
+
+
 def star_coord(photometry, star_id=1):
     """Position of a star in the photometry."""
     row = photometry[photometry["star_id"] == star_id][0]
@@ -283,9 +303,52 @@ def test_make_seeing_profile_starts_at_measured_position(photometry, tmp_path):
     assert report.make_seeing_profile().exists()
 
 
+def test_default_comparison_stars(tmp_path):
+    # The plot starts with the five used comparison stars closest in magnitude
+    # to the target. Closest in counts would give star 15 in place of star 12.
+    photometry = photometry_with_seven_comparisons()
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+
+    assert report.comparison_stars == [2, 4, 6, 9, 12, 15, 18]
+    assert report.default_comparison_stars() == [2, 4, 6, 9, 12]
+
+
+def test_default_comparison_stars_when_few_were_used(photometry, tmp_path):
+    # With fewer than five used, all of them are chosen, and no star that was
+    # not used as a comparison is added to make up the number.
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+    assert report.default_comparison_stars() == [6, 9, 12]
+
+
+def test_comparison_stars_are_those_of_the_report_passband(photometry, tmp_path):
+    # Star 4 is used as a comparison only in the other passband of the file, so
+    # it is not one of the report's comparison stars.
+    other = photometry["file"] == photometry["file"][0]
+    photometry["passband"][other] = "B"
+    photometry["used_as_comparison"][other & (photometry["star_id"] == 4)] = True
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+
+    assert report.comparison_stars == [6, 9, 12]
+
+
+def test_plot_comparison_lightcurves(photometry, tmp_path):
+    # The plot is of the stars and offset asked for, and has only the images in
+    # the passband of the report: here the second of the two images.
+    photometry["passband"][photometry["file"] == photometry["file"][-1]] = "B"
+    report = night_with_transit(photometry, tmp_path)
+
+    axes = report.plot_comparison_lightcurves([6, 12], offset=0.1).gca()
+
+    assert "(B filter" in axes.get_title()
+    curves = axes.get_lines()
+    assert [curve.get_label()[:4] for curve in curves] == ["C6 (", "C12 "]
+    # Each star's one point is its own median.
+    np.testing.assert_allclose([c.get_ydata() for c in curves], [[1], [1.1]])
+
+
 def test_files(photometry, tmp_path):
     # The list of files tells a student what is left to make. This checks that
-    # it has all eight files, in the report folder, each with the notebook that
+    # it has all nine files, in the report folder, each with the notebook that
     # makes it, and that only the seeing profile exists once it is made.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     report.make_seeing_profile()
@@ -296,11 +359,12 @@ def test_files(photometry, tmp_path):
         "_measurements.csv": "Calculate relative flux",
         "_measurement_apertures.csv": "Calculate relative flux",
         "_lightcurve.png": "Second exoplanet model fit",
+        "_compstar-lightcurves.png": "This notebook, step 6",
         "_seeing-profile.png": "This notebook",
         "_field.png": "This notebook",
         "_field-zoom.png": "This notebook",
         "_WCS.fits": "This notebook",
-        "_notes.txt": "This notebook",
+        "_notes.txt": "This notebook, step 7",
     }
     assert [path.name.removeprefix(report.names.base_name) for path, _, _ in files] == (
         list(endings)

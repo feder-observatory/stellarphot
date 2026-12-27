@@ -8,6 +8,7 @@ not need widgets are in `stellarphot.io.tess_report`.
 import html
 from contextlib import chdir
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -23,7 +24,13 @@ from pydantic import BaseModel, Field
 from stellarphot.gui.comparison_functions import ComparisonViewer
 from stellarphot.io.tess_report import minutes_late, observation_notes, short_bjd
 
-__all__ = ["FieldImages", "ObservationNotes", "files_table", "problem"]
+__all__ = [
+    "ComparisonLightCurves",
+    "FieldImages",
+    "ObservationNotes",
+    "files_table",
+    "problem",
+]
 
 
 class FieldImages:
@@ -129,6 +136,94 @@ class FieldImages:
             "run this cell again."
         )
         self.viewer.iw._astro_im._figure.get_png_data(write_png)
+
+
+class ComparisonLightCurves:
+    """
+    A plot of the light curves of comparison stars, with a list to pick them from.
+
+    Parameters
+    ----------
+    report : `stellarphot.io.tess_report.TessReport`
+        The report the plot is for.
+
+    Attributes
+    ----------
+    box : `ipywidgets.VBox`
+        The list of stars, the offset slider, the plot and the save button.
+
+    stars : `ipywidgets.SelectMultiple`
+        The list of the comparison stars that the relative flux used.
+
+    offset : `ipywidgets.FloatSlider`
+        The vertical distance between the light curves of adjacent stars.
+
+    plot : `ipywidgets.Image`
+        The plot.
+
+    Notes
+    -----
+    The stars selected to start with are those of
+    `~stellarphot.io.tess_report.TessReport.default_comparison_stars`.
+    """
+
+    def __init__(self, report):
+        self.report = report
+        start = report.default_comparison_stars()
+        self.stars = ipw.SelectMultiple(
+            options=[(f"C{star}", star) for star in report.comparison_stars],
+            value=start,
+            rows=10,
+            description="Stars",
+        )
+        # Redrawing takes a moment, so wait until the slider is let go.
+        self.offset = ipw.FloatSlider(
+            min=0,
+            max=0.5,
+            step=0.01,
+            value=report.comparison_offset(start),
+            description="Offset",
+            continuous_update=False,
+        )
+        self.plot = ipw.Image(format="png", layout={"max_width": "100%"})
+        self.save_button = ipw.Button(
+            description="Save this plot",
+            button_style="success",
+            layout={"width": "auto"},
+        )
+        self.message = ipw.HTML()
+        for control in (self.stars, self.offset):
+            control.observe(self._draw, names="value")
+        self.save_button.on_click(lambda _: self.save())
+        self.box = ipw.VBox(
+            [self.stars, self.offset, self.plot, self.save_button, self.message]
+        )
+        self._draw()
+
+    def _draw(self, _=None):
+        """Draw the plot of the selected stars, or ask for a star if none is."""
+        if not self.stars.value:
+            self.plot.layout.display = "none"
+            self.message.value = "Select at least one star in the list."
+            return
+        figure = self.report.plot_comparison_lightcurves(
+            self.stars.value, self.offset.value
+        )
+        png = BytesIO()
+        figure.savefig(png, facecolor="w")
+        self.plot.value = png.getvalue()
+        self.plot.layout.display = None
+        name = self.report.names.compstar_lightcurves
+        self.message.value = f"<b>Save this plot</b> writes {name}."
+
+    def save(self):
+        """Write the plot of the selected stars to the report folder."""
+        # With no star selected the message already says to select one.
+        if self.stars.value:
+            path = self.report.folder / self.report.names.compstar_lightcurves
+            self.report.folder.mkdir(exist_ok=True)
+            path.write_bytes(self.plot.value)
+            self.message.value = f"Wrote <b>{path.name}</b>."
 
 
 class _NotesFields(BaseModel):
