@@ -69,11 +69,13 @@ New Features
   the "Calibrate magnitudes" notebook does this. [#754]
 + New notebook ``tess-report-files.ipynb`` makes the seeing profile, the two
   field images, a copy of the plate-solved image and the notes (the text of
-  the report email) for a TESS report, and lists which of the eight report
+  the report email) for a TESS report, and lists which of the nine report
   files are still missing. [#797, #826, #833, #834]
 + The TIC info file now records the TOI number. [#836]
 + The notes form of the TESS report notebook now has help on each box and a
   dropdown for what was observed. [#837]
++ The TESS report notebook now plots the light curves of the comparison stars
+  you pick and saves the plot for the report. [#838]
 + The comparison-star viewer's field views now draw north and east arrows, the
   full view shows the star labels, the zoomed view can draw the target's
   aperture, and ``show_source_list()`` loads an image with an existing source
