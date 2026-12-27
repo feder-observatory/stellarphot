@@ -242,11 +242,13 @@ def test_comparison_lightcurves_are_scaled_and_offset():
     # Each chosen star is scaled to 1 and shifted up by one more offset than
     # the star before it, in order of star number, whatever order they are
     # given in. The legend has the star's name in the field image and the
-    # scatter of its scaled curve.
+    # scatter of its scaled curve. No figure is left open in pyplot, since the
+    # plot is redrawn many times while the stars are being chosen.
     photometry, tess_info, _ = _make_comparison_night()
 
     fig = plot_comparison_lightcurves(photometry, [12, 3], tess_info, offset=0.1)
 
+    assert matplotlib.pyplot.get_fignums() == []
     curves = fig.axes[0].get_lines()
     assert len(curves) == 2
     for i, (curve, star_id) in enumerate(zip(curves, [3, 12], strict=True)):
@@ -274,17 +276,3 @@ def test_comparison_lightcurves_match_the_transit_plot():
     np.testing.assert_allclose(
         lines, midpoint.jd - 2400000 + np.array([-half, half]), rtol=0, atol=1e-6
     )
-
-
-def test_comparison_lightcurves_saved_only_when_asked(tmp_path):
-    # The plot is redrawn many times while the stars are being chosen, so it is
-    # saved only when a path is given, and no figure is left open in pyplot.
-    photometry, tess_info, _ = _make_comparison_night()
-    save_as = tmp_path / "report" / "comparison.png"
-
-    plot_comparison_lightcurves(photometry, [3], tess_info)
-    assert list(tmp_path.iterdir()) == []
-
-    plot_comparison_lightcurves(photometry, [3], tess_info, save_as=save_as)
-    assert save_as.read_bytes().startswith(b"\x89PNG")
-    assert matplotlib.pyplot.get_fignums() == []

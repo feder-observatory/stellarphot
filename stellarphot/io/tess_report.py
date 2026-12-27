@@ -194,9 +194,13 @@ class TessReport:
 
     @property
     def comparison_stars(self):
-        """The ``star_id`` of each comparison star the relative flux used, sorted."""
-        used = self.photometry["used_as_comparison"]
-        return sorted({int(star) for star in self.photometry["star_id"][used]})
+        """
+        The ``star_id`` of each comparison star the relative flux used in the
+        report's passband, sorted.
+        """
+        night = self._night()
+        used = night["used_as_comparison"]
+        return sorted({int(star) for star in night["star_id"][used]})
 
     @property
     def n_comparisons(self):
@@ -451,7 +455,7 @@ class TessReport:
         scatter = max(np.std(_scaled_flux(night, star)) for star in star_ids)
         return float(np.ceil(400 * scatter) / 100)
 
-    def plot_comparison_lightcurves(self, star_ids, offset, save_as=None):
+    def plot_comparison_lightcurves(self, star_ids, offset):
         """
         Plot the light curves of comparison stars in the report's passband.
 
@@ -463,39 +467,14 @@ class TessReport:
         offset : float
             The vertical distance between the light curves of adjacent stars.
 
-        save_as : str or `pathlib.Path`, optional
-            The path of the file to save the plot to. By default the plot is
-            not saved.
-
         Returns
         -------
         `matplotlib.figure.Figure`
             The figure with the plot.
         """
         return plot_comparison_lightcurves(
-            self._night(), star_ids, self.toi, offset=offset, save_as=save_as
+            self._night(), star_ids, self.toi, offset=offset
         )
-
-    def make_comparison_lightcurves(self, star_ids, offset):
-        """
-        Plot the light curves of comparison stars and save the plot.
-
-        Parameters
-        ----------
-        star_ids : iterable of int
-            The ``star_id`` of each star to plot.
-
-        offset : float
-            The vertical distance between the light curves of adjacent stars.
-
-        Returns
-        -------
-        `pathlib.Path`
-            The file written.
-        """
-        path = self.folder / self.names.compstar_lightcurves
-        self.plot_comparison_lightcurves(star_ids, offset, save_as=path)
-        return path
 
     def files(self):
         """

@@ -406,9 +406,7 @@ def _scaled_flux(photometry, star_id):
     return flux / np.median(flux)
 
 
-def plot_comparison_lightcurves(
-    photometry, star_ids, tess_info, offset=0.05, save_as=None
-):
+def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
     """Plot the light curves of comparison stars, one above the other.
 
     Parameters
@@ -428,10 +426,6 @@ def plot_comparison_lightcurves(
         The vertical distance between the light curves of adjacent stars, in
         normalized flux.
 
-    save_as : str or `pathlib.Path`, optional
-        The path of the file to save the plot to. By default the plot is not
-        saved.
-
     Returns
     -------
 
@@ -445,29 +439,25 @@ def plot_comparison_lightcurves(
     light curves. The RMS in the legend is the scatter of the scaled flux.
 
     The figure is not made with pyplot, so it does not have to be closed.
-
-    Any missing folders in ``save_as`` are created.
     """
     # The title and the predicted times are those of the first image.
     photometry = photometry[np.argsort(photometry["bjd"])]
 
     fig = Figure(figsize=(11, 8), layout="constrained")
     ax = fig.add_subplot()
-    lowest, highest = np.inf, -np.inf
     for i, star_id in enumerate(sorted(star_ids)):
         flux = _scaled_flux(photometry, star_id)
         times = photometry["bjd"][photometry["star_id"] == star_id]
-        shifted = flux + i * offset
         ax.plot(
             (times - 2400000 * u.day).jd,
-            shifted,
+            flux + i * offset,
             ".",
             ms=4,
             label=f"C{star_id} (RMS={np.std(flux):.5f})",
         )
-        lowest = min(lowest, shifted.min())
-        highest = max(highest, shifted.max())
 
+    # Read the range of the data before the dashed lines are added to it.
+    lowest, highest = ax.dataLim.intervaly
     # Leave room under the light curves for the labels of the dashed lines.
     height = highest - lowest
     bottom, top = lowest - 0.2 * height, highest + 0.05 * height
@@ -476,13 +466,6 @@ def plot_comparison_lightcurves(
     ax.set_ylim(bottom, top)
 
     _label_plot(ax, photometry, tess_info)
-    handles, _ = ax.get_legend_handles_labels()
-    ax.legend(
-        handles=handles[::-1], loc="upper left", bbox_to_anchor=(1, 1), frameon=False
-    )
+    ax.legend(reverse=True, loc="upper left", bbox_to_anchor=(1, 1), frameon=False)
     ax.grid()
-
-    if save_as is not None:
-        Path(save_as).parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(save_as, facecolor="w")
     return fig

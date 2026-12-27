@@ -320,19 +320,25 @@ def test_default_comparison_stars_when_few_were_used(photometry, tmp_path):
     assert report.default_comparison_stars() == [6, 9, 12]
 
 
-def test_make_comparison_lightcurves(photometry, tmp_path, mocker):
-    # The plot is saved under its report name, with the stars and offset asked
-    # for, and has only the images in the passband of the report: here the
-    # second of the two images.
+def test_comparison_stars_are_those_of_the_report_passband(photometry, tmp_path):
+    # Star 4 is used as a comparison only in the other passband of the file, so
+    # it is not one of the report's comparison stars.
+    other = photometry["file"] == photometry["file"][0]
+    photometry["passband"][other] = "B"
+    photometry["used_as_comparison"][other & (photometry["star_id"] == 4)] = True
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+
+    assert report.comparison_stars == [6, 9, 12]
+
+
+def test_plot_comparison_lightcurves(photometry, tmp_path):
+    # The plot is of the stars and offset asked for, and has only the images in
+    # the passband of the report: here the second of the two images.
     photometry["passband"][photometry["file"] == photometry["file"][-1]] = "B"
     report = night_with_transit(photometry, tmp_path)
-    savefig = mocker.spy(Figure, "savefig")
 
-    path = report.make_comparison_lightcurves([6, 12], offset=0.1)
+    axes = report.plot_comparison_lightcurves([6, 12], offset=0.1).gca()
 
-    assert path == report.folder / report.names.compstar_lightcurves
-    assert path.read_bytes().startswith(b"\x89PNG")
-    axes = savefig.call_args.args[0].gca()
     assert "(B filter" in axes.get_title()
     curves = axes.get_lines()
     assert [curve.get_label()[:4] for curve in curves] == ["C6 (", "C12 "]

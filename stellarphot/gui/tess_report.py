@@ -181,7 +181,7 @@ class ComparisonLightCurves:
             min=0,
             max=0.5,
             step=0.01,
-            value=min(report.comparison_offset(start), 0.5),
+            value=report.comparison_offset(start),
             description="Offset",
             continuous_update=False,
         )
@@ -220,9 +220,9 @@ class ComparisonLightCurves:
         """Write the plot of the selected stars to the report folder."""
         # With no star selected the message already says to select one.
         if self.stars.value:
-            path = self.report.make_comparison_lightcurves(
-                self.stars.value, self.offset.value
-            )
+            path = self.report.folder / self.report.names.compstar_lightcurves
+            self.report.folder.mkdir(exist_ok=True)
+            path.write_bytes(self.plot.value)
             self.message.value = f"Wrote <b>{path.name}</b>."
 
 

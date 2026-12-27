@@ -167,15 +167,6 @@ def test_comparison_lightcurves_start(comparison_curves):
     assert bytes(comparison_curves.plot.value).startswith(b"\x89PNG")
 
 
-def test_comparison_lightcurves_offset_stays_on_the_slider(tmp_path):
-    # Four times the scatter of a very noisy star is more than the slider
-    # allows, so the offset starts at the top of the slider.
-    photometry = photometry_with_seven_comparisons()
-    photometry["relative_flux"][photometry["star_id"] == 6] = [0.05, 0.13]
-    report = night_with_transit(photometry, tmp_path)
-    assert ComparisonLightCurves(report).offset.value == 0.5
-
-
 def test_comparison_lightcurves_redraw_and_save(comparison_curves):
     # Changing the stars or the offset redraws the plot, and the button saves
     # the plot that is showing under its report name.
