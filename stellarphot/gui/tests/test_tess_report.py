@@ -3,10 +3,16 @@ from pathlib import Path
 
 import pytest
 
-from stellarphot.gui.tess_report import FieldImages, files_table, problem
+from stellarphot.gui.tess_report import (
+    FieldImages,
+    ObservationNotes,
+    files_table,
+    problem,
+)
 from stellarphot.io.tess_report import TessReport
 from stellarphot.io.tests.test_tess_report import (
     labeled_photometry,
+    night_with_transit,
     star_coord,
     write_inputs,
     write_tic_info,
@@ -141,9 +147,129 @@ def test_files_table(report):
 
     rows = files_table(report).value.split("<tr>")[2:]
 
-    assert len(rows) == 6
+    assert len(rows) == 8
     made = [row for row in rows if "in the folder" in row]
     assert len(made) == 1
     assert report.names.seeing_profile in made[0]
     missing = next(row for row in rows if report.names.lightcurve in row)
     assert "Second exoplanet model fit" in missing
+
+
+@pytest.fixture
+def notes_form(tmp_path):
+    return ObservationNotes(night_with_transit(labeled_photometry(), tmp_path))
+
+
+def written_notes(form):
+    # Click the button of the form and return the text of the notes file.
+    form.write_button.click()
+    path = form.report.folder / form.report.names.notes
+    return path.read_text(encoding="utf-8")
+
+
+def test_observation_notes_form(notes_form):
+    # The form should start with what the files already say, and the button
+    # should write the notes file from what is in the boxes and show the
+    # subject line of the email. The notes are one sentence and five numbered
+    # items in the layout TFOP SG1 asks for; the whole text is checked, since
+    # it is sent as written.
+    #
+    # The target's aperture is 11 pixels and its width 7 pixels (medians over
+    # the night), at 0.5 arcsec per pixel.
+    report = notes_form.report
+    assert notes_form.aperture.value == "5.5"
+    assert notes_form.fwhm.value == "3.5"
+    assert notes_form.predicted_tc.value == "8353.7500"
+    assert notes_form.tc_error.value == "14.5"
+
+    notes_form.observers.value = "Ann Lee and Sam Roe/Feder"
+    notes_form.depth.value = "18"
+    notes_form.toi_number.value = "5338"
+    # 0.01 days after the predicted time, which is uncertain by 14.5 minutes.
+    notes_form.measured_tc.value = "2458353.76"
+    text = written_notes(notes_form)
+    assert text == (
+        "Ann Lee and Sam Roe/Feder observed a full on 20180823 in SR and "
+        "detected a 14 min (0.97σ) late 18 ppt event using an uncontaminated "
+        '5.5" target aperture.\n'
+        "\n"
+        '1. Aperture radius = 5.5"\n'
+        '2. Typical FWHM = 3.5"\n'
+        "3. Predicted Tc = 8353.7500\n"
+        "4. Measured Tc = 8353.7600\n"
+        "5. No NEBcheck performed\n"
+    )
+    shown = notes_form.message.value
+    assert f"Wrote <b>{report.names.notes}</b>" in shown
+    assert "(TOI-5338.01) on UT2018.08.23" in shown
+    assert "5. No NEBcheck performed" in shown
+
+
+@pytest.mark.parametrize(
+    "measured,minutes,direction",
+    [
+        ("8353.76", "14", "late"),
+        ("8353.74", "14", "early"),
+        # Under ten minutes, tenths of a minute are kept.
+        ("8353.7550", "7.2", "late"),
+        ("8353.7502", "", "on-time"),
+        # Not a time, so what the student chose is left alone.
+        ("N/A, egress was 12 min early", "12", "early"),
+    ],
+)
+def test_measured_time_fills_in_the_timing(notes_form, measured, minutes, direction):
+    # How early or late the transit was is the main result of the report. When
+    # the measured mid-transit time is typed in, the minutes and the direction
+    # should be worked out from it rather than left to the student.
+    notes_form.minutes.value = "12"
+    notes_form.direction.value = "early"
+
+    notes_form.measured_tc.value = measured
+
+    assert notes_form.minutes.value == minutes
+    assert notes_form.direction.value == direction
+
+
+def test_uncertainty_of_the_prediction_can_be_changed(notes_form):
+    # The number of sigma depends on the uncertainty of the predicted time. The
+    # TIC info file may hold an older ephemeris than the one the observation
+    # was planned with, so the uncertainty can be typed in.
+    notes_form.minutes.value = "28"
+
+    notes_form.tc_error.value = "7"
+    text = written_notes(notes_form)
+    assert "a 28 min (4σ) late" in text
+
+
+def test_neighbor_in_the_aperture_goes_in_the_sentence(notes_form):
+    # The sentence is worded differently when another star is in the target
+    # aperture: the star typed in the form is described after the aperture.
+    notes_form.neighbor.value = 'dT=3.1 neighbor 1" SW'
+    assert 'aperture that is contaminated with a dT=3.1 neighbor 1" SW.' in (
+        written_notes(notes_form)
+    )
+
+
+def test_changing_the_predicted_time_fills_in_the_timing_again(notes_form):
+    # The predicted time can be replaced by a newer prediction. The minutes
+    # early or late must then follow it, or the sentence would disagree with
+    # the two times under it; and both times are written the short way.
+    notes_form.measured_tc.value = "2458353.76"
+
+    notes_form.predicted_tc.value = "2458353.77"
+
+    assert (notes_form.minutes.value, notes_form.direction.value) == ("14", "early")
+    text = written_notes(notes_form)
+    assert "3. Predicted Tc = 8353.7700\n4. Measured Tc = 8353.7600\n" in text
+
+
+def test_timing_from_a_measured_time_goes_when_the_time_does(notes_form):
+    # A student may type the time from the plot and then find that the fit did
+    # not measure it, and replace it with "N/A". The minutes worked out from
+    # the number must not stay behind in the sentence.
+    notes_form.measured_tc.value = "8353.7500"
+    assert notes_form.direction.value == "on-time"
+
+    notes_form.measured_tc.value = "N/A, the fit held Tc fixed"
+
+    assert (notes_form.minutes.value, notes_form.direction.value) == ("", "late")

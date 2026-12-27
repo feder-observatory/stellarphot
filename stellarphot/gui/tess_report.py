@@ -12,13 +12,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import ipywidgets as ipw
+import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.visualization import ZScaleInterval
 from IPython.display import display
 
 from stellarphot.gui.comparison_functions import ComparisonViewer
+from stellarphot.io.tess_report import minutes_late, observation_notes, short_bjd
 
-__all__ = ["FieldImages", "files_table", "problem"]
+__all__ = ["FieldImages", "ObservationNotes", "files_table", "problem"]
 
 
 class FieldImages:
@@ -124,6 +126,204 @@ class FieldImages:
             "run this cell again."
         )
         self.viewer.iw._astro_im._figure.get_png_data(write_png)
+
+
+class ObservationNotes:
+    """
+    A form to fill in for the notes of a TESS report, the text of the email.
+
+    Parameters
+    ----------
+    report : `stellarphot.io.tess_report.TessReport`
+        The report the notes are for.
+
+    Attributes
+    ----------
+    box : `ipywidgets.VBox`
+        The form, its button and the message under it.
+
+    Notes
+    -----
+    The aperture radius, star width and predicted mid-transit time, with its
+    uncertainty, start with the values from the files of the report. TFOP SG1
+    asks for the predicted time and uncertainty shown on the TESS Transit
+    Finder, which can differ from those of the TIC info file. When the
+    measured or the predicted mid-transit time is typed in, the minutes early
+    or late are worked out from the two; they are taken away again if the
+    measured time is replaced by text. The button writes the notes file,
+    replacing one that is already there.
+    """
+
+    def __init__(self, report):
+        self.report = report
+        # Whether the minutes early or late were worked out from the two times.
+        self._timing_from_times = False
+        predicted, tc_error = report.predicted_transit()
+
+        def box(widget, description, **kwargs):
+            return widget(
+                description=description,
+                style={"description_width": "190px"},
+                layout={"width": "640px"},
+                **kwargs,
+            )
+
+        self.observers = box(
+            ipw.Text,
+            "Observers/observatory",
+            placeholder="for example: Ann Lee and Matt Craig/Feder",
+        )
+        self.coverage = box(
+            ipw.Combobox,
+            "Observed",
+            value="a full",
+            options=["a full", "an ingress", "an egress"],
+        )
+        self.measured_tc = box(
+            ipw.Text,
+            "Measured Tc",
+            placeholder="Tc from the legend of your light curve plot, or N/A and why",
+            continuous_update=False,
+        )
+        self.direction = box(
+            ipw.Dropdown,
+            "The event was",
+            value="late",
+            options=["on-time", "early", "late"],
+        )
+        self.minutes = box(
+            ipw.Text, "Minutes early or late", placeholder="not needed if on-time"
+        )
+        self.depth = box(ipw.Text, "Depth (ppt)", placeholder="for example: 18")
+        self.event = box(
+            ipw.Combobox,
+            "What was detected",
+            value="event",
+            options=["event", "ingress", "egress"],
+        )
+        self.neighbor = box(
+            ipw.Text,
+            "Neighbor in the aperture",
+            placeholder='empty if none, or for example: dT=3.1 neighbor 1" SW',
+        )
+        self.aperture = box(
+            ipw.Text,
+            "Aperture radius (arcsec)",
+            value=f"{report.typical_aperture.to_value('arcsec'):.1f}",
+        )
+        self.fwhm = box(
+            ipw.Text,
+            "Typical FWHM (arcsec)",
+            value=f"{report.typical_fwhm.to_value('arcsec'):.1f}",
+        )
+        self.predicted_tc = box(
+            ipw.Text,
+            "Predicted Tc",
+            value=short_bjd(predicted.tdb.jd),
+            continuous_update=False,
+        )
+        self.tc_error = box(
+            ipw.Text,
+            "Its uncertainty (minutes)",
+            # Three significant digits, never with an exponent.
+            value=np.format_float_positional(
+                tc_error.to_value("min"), precision=3, fractional=False, trim="-"
+            ),
+        )
+        prediction_note = ipw.HTML(
+            "The predicted Tc and its uncertainty come from your TIC info file. "
+            "Use the ones on the TESS Transit Finder (TTF) if they differ."
+        )
+        self.neb_check = box(ipw.Text, "NEB check", value="No NEBcheck performed")
+        self.remarks = box(
+            ipw.Textarea,
+            "Anything else (optional)",
+            placeholder="for example: clouds, data left out, how the fit was done",
+        )
+        self.toi_number = box(
+            ipw.Text,
+            "TOI number (for the subject)",
+            placeholder="for example: 5338",
+        )
+        self.write_button = ipw.Button(
+            description="Write the notes file",
+            button_style="success",
+            layout={"width": "auto"},
+        )
+        self.write_button.on_click(lambda _: self.write())
+        self.message = ipw.HTML()
+        for time in (self.measured_tc, self.predicted_tc):
+            time.observe(self._time_changed, names="value")
+        self.box = ipw.VBox(
+            [
+                self.observers,
+                self.coverage,
+                prediction_note,
+                self.predicted_tc,
+                self.tc_error,
+                self.measured_tc,
+                self.direction,
+                self.minutes,
+                self.depth,
+                self.event,
+                self.neighbor,
+                self.aperture,
+                self.fwhm,
+                self.neb_check,
+                self.remarks,
+                self.toi_number,
+                self.write_button,
+                self.message,
+            ]
+        )
+
+    def _time_changed(self, _=None):
+        """Work out the minutes early or late from the two mid-transit times."""
+        late = minutes_late(self.measured_tc.value, self.predicted_tc.value)
+        if late is None:
+            if self._timing_from_times:
+                self.direction.value, self.minutes.value = "late", ""
+            self._timing_from_times = False
+            return
+        self._timing_from_times = True
+        if abs(late) < 0.5:
+            self.direction.value, self.minutes.value = "on-time", ""
+        else:
+            self.direction.value = "late" if late > 0 else "early"
+            # Whole minutes, or tenths of a minute under ten minutes.
+            self.minutes.value = f"{abs(late):.{0 if abs(late) >= 10 else 1}f}"
+
+    def write(self):
+        """Write the notes file from what is in the form, and show the text."""
+        report = self.report
+        text = observation_notes(
+            observers=self.observers.value,
+            coverage=self.coverage.value,
+            date=report.names.utc_start,
+            passband=report.names.filter,
+            direction=self.direction.value,
+            minutes=self.minutes.value,
+            tc_error=self.tc_error.value,
+            depth=self.depth.value,
+            event=self.event.value,
+            neighbor=self.neighbor.value,
+            aperture=self.aperture.value,
+            fwhm=self.fwhm.value,
+            predicted_tc=short_bjd(self.predicted_tc.value.strip()),
+            measured_tc=short_bjd(self.measured_tc.value.strip()),
+            neb_check=self.neb_check.value,
+            remarks=self.remarks.value,
+        )
+        path = report.folder / report.names.notes
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        subject = report.email_subject(self.toi_number.value)
+        self.message.value = (
+            f"Wrote <b>{path.name}</b>. Read it over and edit it before you send "
+            "it; anything in [square brackets] still has to be filled in."
+            f"<p>Subject line of the email: <b>{html.escape(subject)}</b></p>"
+            f"<pre>{html.escape(text)}</pre>"
+        )
 
 
 def files_table(report):

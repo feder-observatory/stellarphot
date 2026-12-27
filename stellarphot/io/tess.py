@@ -128,8 +128,12 @@ class TessSubmission:
 
     measurements : str
 
+    notes : str
+
     planet_number : int
         The planet number, if applicable
+
+    plate_solved_image : str
 
     seeing_profile : str
 
@@ -387,6 +391,22 @@ class TessSubmission:
         e.g. "TIC123456789-01_20200101_SRO_Ic_lightcurve.png"
         """
         return self.base_name + "_lightcurve.png"
+
+    @property
+    def plate_solved_image(self):
+        """
+        The name of the plate-solved FITS image,
+        e.g. "TIC123456789-01_20200101_SRO_Ic_WCS.fits"
+        """
+        return self.base_name + "_WCS.fits"
+
+    @property
+    def notes(self):
+        """
+        The name of the notes file, which holds the text of the report email,
+        e.g. "TIC123456789-01_20200101_SRO_Ic_notes.txt"
+        """
+        return self.base_name + "_notes.txt"
 
     @property
     def tic_coord(self):

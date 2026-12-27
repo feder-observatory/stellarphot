@@ -67,9 +67,10 @@ New Features
   ``color_est`` column to ``transform_to_catalog()`` as the new
   ``color_fallback_column`` to calibrate stars the catalog has no color for;
   the "Calibrate magnitudes" notebook does this. [#754]
-+ New notebook ``tess-report-files.ipynb`` makes the seeing profile, the field
-  image and the zoomed-in field image for a TESS report, and lists which of
-  the six report files are still missing. [#797, #826]
++ New notebook ``tess-report-files.ipynb`` makes the seeing profile, the two
+  field images, a copy of the plate-solved image and the notes (the text of
+  the report email) for a TESS report, and lists which of the eight report
+  files are still missing. [#797, #826, #833]
 + The comparison-star viewer's field views now draw north and east arrows, the
   full view shows the star labels, the zoomed view can draw the target's
   aperture, and ``show_source_list()`` loads an image with an existing source

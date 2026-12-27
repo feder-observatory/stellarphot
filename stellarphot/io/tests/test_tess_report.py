@@ -1,3 +1,6 @@
+import bz2
+import gzip
+
 import numpy as np
 import pytest
 from astropy import units as u
@@ -8,7 +11,13 @@ from astropy.wcs import WCS
 from matplotlib.figure import Figure
 
 from stellarphot.io.tess import TOI
-from stellarphot.io.tess_report import ReportProblem, TessReport
+from stellarphot.io.tess_report import (
+    ReportProblem,
+    TessReport,
+    minutes_late,
+    observation_notes,
+    short_bjd,
+)
 from stellarphot.io.tests.test_aij_io import _photometry_with_relative_flux
 
 # The label of each star in the source list. Star 2 is a known variable and
@@ -46,8 +55,13 @@ def star_coord(photometry, star_id=1):
     return SkyCoord(row["ra"], row["dec"])
 
 
-def write_tic_info(coord, path):
-    """Write a TIC info file; only the TIC ID and the position matter here."""
+def write_tic_info(coord, path, epoch=2459817, period=3 * u.day):
+    """
+    Write a TIC info file.
+
+    The period is 3 days unless one is given, and the epoch and the period are
+    each uncertain by 0.001 days.
+    """
     toi = TOI(
         tic_id=TIC_ID,
         coord=coord,
@@ -55,9 +69,9 @@ def write_tic_info(coord, path):
         depth_error_ppt=0.1,
         duration=3 * u.hour,
         duration_error=0.1 * u.hour,
-        epoch=Time(2459817, format="jd", scale="tdb"),
+        epoch=Time(epoch, format="jd", scale="tdb"),
         epoch_error=0.001 * u.day,
-        period=3 * u.day,
+        period=period,
         period_error=0.001 * u.day,
         tess_mag=10,
         tess_mag_error=0.01,
@@ -270,7 +284,7 @@ def test_make_seeing_profile_starts_at_measured_position(photometry, tmp_path):
 
 def test_files(photometry, tmp_path):
     # The list of files tells a student what is left to make. This checks that
-    # it has all six files, in the report folder, each with the notebook that
+    # it has all eight files, in the report folder, each with the notebook that
     # makes it, and that only the seeing profile exists once it is made.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     report.make_seeing_profile()
@@ -284,6 +298,8 @@ def test_files(photometry, tmp_path):
         "_seeing-profile.png": "This notebook",
         "_field.png": "This notebook",
         "_field-zoom.png": "This notebook",
+        "_WCS.fits": "This notebook",
+        "_notes.txt": "This notebook",
     }
     assert [path.name.removeprefix(report.names.base_name) for path, _, _ in files] == (
         list(endings)
@@ -296,3 +312,197 @@ def test_files(photometry, tmp_path):
     assert [path.name for path, _, _ in files if path.exists()] == [
         report.names.seeing_profile
     ]
+
+
+@pytest.mark.parametrize(
+    "suffix,compress",
+    [
+        ("", None),
+        (".gz", gzip.compress),
+        (".bz2", bz2.compress),
+        # Compressed, but the name does not say so.
+        ("", gzip.compress),
+    ],
+)
+def test_copy_image(photometry, tmp_path, suffix, compress):
+    # The report needs the plate-solved image itself, under its report name.
+    # The copy must be the chosen file exactly as it is (not turned north up
+    # like the field pictures), and a compressed image must end up as a plain
+    # FITS file, since the report name ends in .fits.
+    image_path, *others = write_inputs(photometry, tmp_path)
+    original = image_path.read_bytes()
+    if compress:
+        image_path = image_path.rename(image_path.with_name(IMAGE_NAME + suffix))
+        image_path.write_bytes(compress(original))
+    report = TessReport.from_files(image_path, *others)
+
+    copy = report.copy_image()
+
+    assert copy == report.folder / f"{report.names.base_name}_WCS.fits"
+    assert copy.read_bytes() == original
+
+
+def test_copy_image_when_the_copy_is_chosen(photometry, tmp_path):
+    # On a later visit a student may choose the copy in the report folder as
+    # the image. Copying a file onto itself would empty it.
+    paths = write_inputs(photometry, tmp_path)
+    copy = TessReport.from_files(*paths).copy_image()
+    original = copy.read_bytes()
+
+    report = TessReport.from_files(copy, *paths[1:])
+
+    assert report.copy_image() == copy
+    assert copy.read_bytes() == original
+
+
+def night_with_transit(photometry, folder):
+    """
+    Make a report of a night whose predicted transit is at BJD 2458353.75.
+
+    That is in the middle of the night and 10 periods after the epoch, so the
+    predicted time is uncertain by 0.001 * sqrt(1 + 10**2) days, 14.47 minutes.
+    Star 1, the target, has apertures of 10 and 12 pixels and widths of 6 and 8
+    pixels; the image has 0.5 arcsec pixels.
+    """
+    target = photometry["star_id"] == 1
+    photometry["aperture"][target] = [10, 12] * u.pixel
+    photometry["width"][target] = [6, 8] * u.pixel
+    paths = write_inputs(photometry, folder)
+    write_tic_info(star_coord(photometry), paths[1], epoch=2458353.75 - 30)
+    return TessReport.from_files(*paths)
+
+
+def test_predicted_transit(photometry, tmp_path):
+    # The predicted mid-transit time goes in the notes, and its uncertainty
+    # turns the minutes early or late into a number of sigma. The uncertainty
+    # must grow with the number of periods since the epoch.
+    report = night_with_transit(photometry, tmp_path)
+
+    predicted, error = report.predicted_transit()
+
+    assert predicted.tdb.jd == pytest.approx(2458353.75, abs=1e-8)
+    assert error.to_value(u.min) == pytest.approx(1440 * 0.001 * np.sqrt(101))
+
+
+def test_predicted_transit_is_found_from_bjd(photometry, tmp_path):
+    # The light curve plot finds the transit nearest the first image from its
+    # bjd, so the notes must too. date-obs is 6.6 minutes earlier, which here
+    # is on the other side of halfway between two transits.
+    paths = write_inputs(photometry, tmp_path)
+    period = 0.5 * u.day
+    epoch = photometry.bjd.min() - period / 2 - 3 * u.min
+    write_tic_info(star_coord(photometry), paths[1], epoch=epoch.jd, period=period)
+
+    predicted, _ = TessReport.from_files(*paths).predicted_transit()
+
+    assert predicted.tdb.jd == pytest.approx((epoch + period).jd, abs=1e-8)
+
+
+def test_email_subject(photometry, tmp_path):
+    # The subject line of the report email has a fixed layout. The TOI number
+    # is not in any of the files, so it is left to fill in if it is not given.
+    # It may be typed with "TOI" before it, and a planet number typed after it
+    # is kept as it was typed.
+    report = night_with_transit(photometry, tmp_path)
+
+    start = f"TIC {TIC_ID}.01 (TOI-"
+    end = ") on UT2018.08.23 from Paul-P-Feder-0.4m in SR"
+    for typed in ("5338", "5338.01", "TOI-5338", " toi 5338.01 "):
+        assert report.email_subject(typed) == start + "5338.01" + end
+    assert report.email_subject("5338.02") == start + "5338.02" + end
+    assert report.email_subject("") == start + "[TOI number].01" + end
+
+
+# What a student might put in the notes form, with made-up names.
+NOTES = dict(
+    observers="Ann Lee and Sam Roe/Feder",
+    coverage="a full",
+    date="20180823",
+    passband="SR",
+    direction="late",
+    minutes="28",
+    tc_error="31",
+    depth="18",
+    event="event",
+    neighbor="",
+    aperture="5.5",
+    fwhm="3.5",
+    predicted_tc="8353.7500",
+    measured_tc="8353.7694",
+    neb_check="No NEBcheck performed",
+)
+
+
+@pytest.mark.parametrize(
+    "changes,expected",
+    [
+        # An event on time has no minutes or sigma.
+        (dict(direction="on-time", minutes=""), "detected an on-time 18 ppt event"),
+        # A neighbor box with only spaces in it is an empty one.
+        (dict(neighbor="  "), 'using an uncontaminated 5.5" target aperture.\n'),
+        # A neighbor in the target aperture is described after the aperture.
+        (
+            dict(neighbor='dT=3.1 neighbor 1" SW', aperture="8.1"),
+            'using an 8.1" target aperture that is contaminated with a dT=3.1 '
+            'neighbor 1" SW.\n',
+        ),
+        # "8", "11" and "18" are said with a vowel first.
+        (dict(minutes="8", direction="early"), "detected an 8 min (0.26σ) early 18"),
+        (dict(minutes="11"), "detected an 11 min (0.35σ) late 18"),
+        # Anything left empty is marked, so that it is easy to find and fill in.
+        (dict(minutes="", depth=""), "a [minutes] min ([sigma]σ) late [depth] ppt"),
+        (dict(observers=" "), "[observers/observatory] observed a full"),
+        (dict(measured_tc=""), "4. Measured Tc = [measured Tc]\n"),
+        # Minutes that are not a number are kept, but have no sigma.
+        (dict(minutes="about 30"), "a about 30 min ([sigma]σ) late"),
+        # With no uncertainty of the prediction there is no sigma.
+        (dict(tc_error="0"), "a 28 min ([sigma]σ) late"),
+        # A large number of sigma is written out in full.
+        (dict(minutes="29", tc_error="0.25"), "a 29 min (120σ) late"),
+        # Remarks go in a paragraph of their own at the end.
+        (dict(remarks="Clouds at the end. "), "performed\n\nClouds at the end.\n"),
+    ],
+)
+def test_observation_notes_variations(changes, expected):
+    # The sentence has to read correctly for the cases that change its wording.
+    # The whole text is checked through the form, in the tests of the widgets.
+    assert expected in observation_notes(**(NOTES | changes))
+
+
+@pytest.mark.parametrize(
+    "measured,expected",
+    [
+        # A time may be typed in full, as on the plot's axis, or as its last
+        # four digits before the decimal point, as in the notes.
+        ("2458353.76", 14.4),
+        ("58353.76", 14.4),
+        ("8353.74", -14.4),
+        # Not a time: there is nothing to compare.
+        ("N/A, egress was 12 min early", None),
+        ("", None),
+    ],
+)
+def test_minutes_late(measured, expected):
+    # The difference between the measured and predicted mid-transit times is
+    # the main result of the report, so it is calculated, not read off a plot.
+    late = minutes_late(measured, "8353.7500")
+    assert late == (expected if expected is None else pytest.approx(expected))
+    # The four digits start again at 0000 every 10000 days.
+    assert minutes_late("0000.0010", "9999.9990") == pytest.approx(2.88)
+
+
+@pytest.mark.parametrize(
+    "time,expected",
+    [
+        (2459910.85774, "9910.8577"),
+        # The leading zero is kept.
+        ("2460525.765", "0525.7650"),
+        # Rounding up to the next 10000 days starts again at 0000.
+        (2459999.99996, "0000.0000"),
+        ("N/A, egress was 12 min early", "N/A, egress was 12 min early"),
+    ],
+)
+def test_short_bjd(time, expected):
+    # Times in a report are written with only the last four digits before the
+    # decimal point. Text that explains why there is no time is left alone.
+    assert short_bjd(time) == expected
