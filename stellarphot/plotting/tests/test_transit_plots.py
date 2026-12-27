@@ -223,17 +223,19 @@ def test_save_as_saves_plot_only_at_that_path(tmp_path, saved_plot):
     saved_plot.assert_called_once_with(str(save_as), facecolor="w")
 
 
-def _make_comparison_night():
+def _make_comparison_night(airmass_trend=0.0):
     # The test night with three stars, whose fluxes have different sizes and
     # scatters. The rows are grouped by star, with the times of each star
-    # running backward.
+    # running backward. The trend is the change in each star's flux, as a
+    # fraction of its size, for a change of 1 in airmass.
     photometry, _, tess_info, midpoint = _make_night()
     stars = []
     for star_id, level in [(12, 0.5), (3, 2.0), (7, 1.0)]:
         star = photometry[::-1]
         star["star_id"] = star_id
         noise = star_id / 1000 * (-1.0) ** np.arange(_N_POINTS)
-        star["relative_flux"] = level * (1 + noise)
+        trend = airmass_trend * (star["airmass"] - np.mean(star["airmass"]))
+        star["relative_flux"] = level * (1 + noise + trend)
         stars.append(star)
     return vstack(stars), tess_info, midpoint
 
@@ -256,8 +258,29 @@ def test_comparison_lightcurves_are_scaled_and_offset():
         assert curve.get_label().startswith(f"C{star_id} ")
         assert _legend_rms(curve.get_label()) == pytest.approx(scatter, abs=1e-5)
         assert np.median(curve.get_ydata()) == pytest.approx(1 + 0.1 * i)
-        assert np.std(curve.get_ydata()) == pytest.approx(scatter)
+        # Removing the trend with airmass takes out a little of the scatter.
+        assert np.std(curve.get_ydata()) == pytest.approx(scatter, rel=1e-3)
         assert curve.get_xdata().min() == pytest.approx(_START_BJD - 2400000)
+
+
+def test_comparison_lightcurves_are_airmass_detrended():
+    # The TESS guidelines ask for the light curves of the comparison stars
+    # detrended with airmass. A trend with airmass added to every star must
+    # leave the plot as it was without the trend, the scatter in the legend
+    # must not include the trend, and the legend must say what was done.
+    stars = [3, 7, 12]
+    photometry, tess_info, _ = _make_comparison_night()
+    with_trend, _, _ = _make_comparison_night(airmass_trend=0.2)
+
+    expected = plot_comparison_lightcurves(photometry, stars, tess_info).axes[0]
+    ax = plot_comparison_lightcurves(with_trend, stars, tess_info).axes[0]
+
+    assert ax.get_legend().get_title().get_text() == "Detrended with airmass"
+    for curve, flat, star_id in zip(
+        ax.get_lines(), expected.get_lines(), stars, strict=True
+    ):
+        np.testing.assert_allclose(curve.get_ydata(), flat.get_ydata(), rtol=1e-9)
+        assert _legend_rms(curve.get_label()) == pytest.approx(star_id / 1000, abs=1e-5)
 
 
 def test_comparison_lightcurves_match_the_transit_plot():

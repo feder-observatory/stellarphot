@@ -56,9 +56,11 @@ def photometry_with_seven_comparisons():
     The target has 1000 counts. Star 12 is closer to it in magnitude than star
     15 is, though farther from it in counts, and star 18 is much brighter. The
     flux of star 6 is 0.9% above and below its median in the two images, and that
-    of the other stars is constant.
+    of the other stars is constant. Both images are at the same airmass, so the
+    light curves have no trend with airmass.
     """
     photometry = labeled_photometry()
+    photometry["airmass"] = 1.1
     counts = {1: 1000, 2: 1000, 4: 1100, 6: 900, 9: 1200, 12: 1800, 15: 500, 18: 10000}
     for star, count in counts.items():
         rows = photometry["star_id"] == star
@@ -318,6 +320,22 @@ def test_default_comparison_stars_when_few_were_used(photometry, tmp_path):
     # not used as a comparison is added to make up the number.
     report = TessReport.from_files(*write_inputs(photometry, tmp_path))
     assert report.default_comparison_stars() == [6, 9, 12]
+
+
+def test_comparison_offset_is_of_the_detrended_light_curves(tmp_path):
+    # The starting offset has to keep apart the curves that are plotted, which
+    # have their trend with airmass removed. With both images at one airmass
+    # there is no trend, and the 0.009 scatter of star 6 gives 0.04. With the
+    # images at different airmasses a trend accounts for all of the difference
+    # between the two points of star 6, so the offset is the smallest step or
+    # nothing.
+    photometry = photometry_with_seven_comparisons()
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+    assert report.comparison_offset([6, 9]) == pytest.approx(0.04)
+
+    first_image = report.photometry["file"] == report.photometry["file"][0]
+    report.photometry["airmass"][first_image] += 0.1
+    assert report.comparison_offset([6, 9]) <= 0.01
 
 
 def test_comparison_stars_are_those_of_the_report_passband(photometry, tmp_path):
