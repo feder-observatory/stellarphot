@@ -160,6 +160,12 @@ def notes_form(tmp_path):
     return ObservationNotes(night_with_transit(labeled_photometry(), tmp_path))
 
 
+def type_in(form, **typed):
+    # Put text in boxes of the form, as a student typing it would.
+    for name, text in typed.items():
+        form.ui.di_widgets[name].value = text
+
+
 def written_notes(form):
     # Click the button of the form and return the text of the notes file.
     form.write_button.click()
@@ -177,16 +183,22 @@ def test_observation_notes_form(notes_form):
     # The target's aperture is 11 pixels and its width 7 pixels (medians over
     # the night), at 0.5 arcsec per pixel.
     report = notes_form.report
-    assert notes_form.aperture.value == "5.5"
-    assert notes_form.fwhm.value == "3.5"
-    assert notes_form.predicted_tc.value == "8353.7500"
-    assert notes_form.tc_error.value == "14.5"
+    start = notes_form.ui.value
+    assert start["aperture"] == "5.5"
+    assert start["fwhm"] == "3.5"
+    assert start["predicted_tc"] == "8353.7500"
+    assert start["tc_error"] == "14.5"
+    # Where the prediction came from is said beside its box.
+    assert "TESS Transit Finder" in notes_form.ui.di_boxes["predicted_tc"].description
 
-    notes_form.observers.value = "Ann Lee and Sam Roe/Feder"
-    notes_form.depth.value = "18"
-    notes_form.toi_number.value = "5338"
     # 0.01 days after the predicted time, which is uncertain by 14.5 minutes.
-    notes_form.measured_tc.value = "2458353.76"
+    type_in(
+        notes_form,
+        observers="Ann Lee and Sam Roe/Feder",
+        depth="18",
+        toi_number="5338",
+        measured_tc="2458353.76",
+    )
     text = written_notes(notes_form)
     assert text == (
         "Ann Lee and Sam Roe/Feder observed a full on 20180823 in SR and "
@@ -205,6 +217,13 @@ def test_observation_notes_form(notes_form):
     assert "5. No NEBcheck performed" in shown
 
 
+def test_own_words_in_a_box_with_choices(notes_form):
+    # TFOP SG1 has more ways to describe the coverage than the choices listed,
+    # such as "a gapped full", so the box must take text that is not a choice.
+    type_in(notes_form, coverage="a gapped nominal full")
+    assert " observed a gapped nominal full on " in written_notes(notes_form)
+
+
 @pytest.mark.parametrize(
     "measured,minutes,direction",
     [
@@ -221,22 +240,19 @@ def test_measured_time_fills_in_the_timing(notes_form, measured, minutes, direct
     # How early or late the transit was is the main result of the report. When
     # the measured mid-transit time is typed in, the minutes and the direction
     # should be worked out from it rather than left to the student.
-    notes_form.minutes.value = "12"
-    notes_form.direction.value = "early"
+    type_in(notes_form, minutes="12", direction="early")
 
-    notes_form.measured_tc.value = measured
+    type_in(notes_form, measured_tc=measured)
 
-    assert notes_form.minutes.value == minutes
-    assert notes_form.direction.value == direction
+    assert notes_form.ui.value["minutes"] == minutes
+    assert notes_form.ui.value["direction"] == direction
 
 
 def test_uncertainty_of_the_prediction_can_be_changed(notes_form):
     # The number of sigma depends on the uncertainty of the predicted time. The
     # TIC info file may hold an older ephemeris than the one the observation
     # was planned with, so the uncertainty can be typed in.
-    notes_form.minutes.value = "28"
-
-    notes_form.tc_error.value = "7"
+    type_in(notes_form, minutes="28", tc_error="7")
     text = written_notes(notes_form)
     assert "a 28 min (4σ) late" in text
 
@@ -244,7 +260,7 @@ def test_uncertainty_of_the_prediction_can_be_changed(notes_form):
 def test_neighbor_in_the_aperture_goes_in_the_sentence(notes_form):
     # The sentence is worded differently when another star is in the target
     # aperture: the star typed in the form is described after the aperture.
-    notes_form.neighbor.value = 'dT=3.1 neighbor 1" SW'
+    type_in(notes_form, neighbor='dT=3.1 neighbor 1" SW')
     assert 'aperture that is contaminated with a dT=3.1 neighbor 1" SW.' in (
         written_notes(notes_form)
     )
@@ -254,11 +270,12 @@ def test_changing_the_predicted_time_fills_in_the_timing_again(notes_form):
     # The predicted time can be replaced by a newer prediction. The minutes
     # early or late must then follow it, or the sentence would disagree with
     # the two times under it; and both times are written the short way.
-    notes_form.measured_tc.value = "2458353.76"
+    type_in(notes_form, measured_tc="2458353.76")
 
-    notes_form.predicted_tc.value = "2458353.77"
+    type_in(notes_form, predicted_tc="2458353.77")
 
-    assert (notes_form.minutes.value, notes_form.direction.value) == ("14", "early")
+    value = notes_form.ui.value
+    assert (value["minutes"], value["direction"]) == ("14", "early")
     text = written_notes(notes_form)
     assert "3. Predicted Tc = 8353.7700\n4. Measured Tc = 8353.7600\n" in text
 
@@ -267,9 +284,10 @@ def test_timing_from_a_measured_time_goes_when_the_time_does(notes_form):
     # A student may type the time from the plot and then find that the fit did
     # not measure it, and replace it with "N/A". The minutes worked out from
     # the number must not stay behind in the sentence.
-    notes_form.measured_tc.value = "8353.7500"
-    assert notes_form.direction.value == "on-time"
+    type_in(notes_form, measured_tc="8353.7500")
+    assert notes_form.ui.value["direction"] == "on-time"
 
-    notes_form.measured_tc.value = "N/A, the fit held Tc fixed"
+    type_in(notes_form, measured_tc="N/A, the fit held Tc fixed")
 
-    assert (notes_form.minutes.value, notes_form.direction.value) == ("", "late")
+    value = notes_form.ui.value
+    assert (value["minutes"], value["direction"]) == ("", "late")
