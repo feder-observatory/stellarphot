@@ -117,6 +117,8 @@ class TessSubmission:
 
     base_name : str
 
+    compstar_lightcurves : str
+
     field_image : str
 
     field_image_zoom : str
@@ -391,6 +393,14 @@ class TessSubmission:
         e.g. "TIC123456789-01_20200101_SRO_Ic_lightcurve.png"
         """
         return self.base_name + "_lightcurve.png"
+
+    @property
+    def compstar_lightcurves(self):
+        """
+        The name of the file of comparison star light curves,
+        e.g. "TIC123456789-01_20200101_SRO_Ic_compstar-lightcurves.png"
+        """
+        return self.base_name + "_compstar-lightcurves.png"
 
     @property
     def plate_solved_image(self):

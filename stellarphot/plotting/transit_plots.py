@@ -3,12 +3,14 @@ from pathlib import Path
 import numpy as np
 from astropy import units as u
 from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 
 __all__ = [
     "plot_many_factors",
     "bin_data",
     "scale_and_shift",
     "plot_transit_lightcurve",
+    "plot_comparison_lightcurves",
 ]
 
 
@@ -214,6 +216,43 @@ def _model_legend_label(params):
     return f"rel_flux_T1 Transit Model ({period}, {depth}, \n" + ", ".join(rest) + ")"
 
 
+def _predicted_ingress_egress(photometry, tess_info):
+    """The predicted start and end of the transit nearest the first row."""
+    midpoint = tess_info.transit_time_for_observation(photometry["bjd"])
+    return midpoint - 0.5 * tess_info.duration, midpoint + 0.5 * tess_info.duration
+
+
+def _mark_ingress_egress(ax, start, end, bottom, top):
+    """Draw labeled dashed lines at the predicted start and end of the transit."""
+    for time, name in ((start, "Ingress"), (end, "Egress")):
+        x = time.jd - 2400000
+        ax.vlines(x, bottom, top, colors="r", linestyle="--", alpha=0.5)
+        ax.text(
+            x,
+            bottom + 0.0005,
+            f"Predicted\n{name}\n{x - int(x):.3f}",
+            horizontalalignment="center",
+            c="r",
+        )
+
+
+def _label_plot(ax, photometry, tess_info):
+    """Add the title and axis labels of a light curve plot for a TESS report."""
+    first = photometry[0]
+    ax.set_xlabel("Barycentric Julian Date (TDB)", fontname="Arial")
+    ax.set_ylabel("Relative Flux (normalized)", fontname="Arial")
+    ax.set_title(
+        f"TIC {tess_info.tic_id}.01   UT{first['date-obs']}\n"
+        f"Paul P. Feder Observatory 0.4m "
+        f"({first['passband']} filter, {first['exposure']} exp, "
+        f"fap {first['aperture'].value:.0f}"
+        f"-{first['annulus_inner'].value:.0f}"
+        f"-{first['annulus_outer'].value:.0f})\n",
+        fontsize=14,
+        fontname="Arial",
+    )
+
+
 def plot_transit_lightcurve(
     photometry,
     mod,
@@ -281,11 +320,8 @@ def plot_transit_lightcurve(
 
     date_obs = photometry["date-obs"][0]
     phot_filter = photometry["passband"][0]
-    exposure_time = photometry["exposure"][0]
 
-    midpoint = tess_info.transit_time_for_observation(photometry["bjd"])
-    start = midpoint - 0.5 * tess_info.duration
-    end = midpoint + 0.5 * tess_info.duration
+    start, end = _predicted_ingress_egress(photometry, tess_info)
 
     detrended_by = []
     if mod.params["airmass_trend"].vary:
@@ -345,35 +381,10 @@ def plot_transit_lightcurve(
 
     plot_many_factors(photometry, shift, scale)
 
-    plt.vlines(start.jd - 2400000, low, 1.025, colors="r", linestyle="--", alpha=0.5)
-    plt.vlines(end.jd - 2400000, low, 1.025, colors="r", linestyle="--", alpha=0.5)
-    plt.text(
-        start.jd - 2400000,
-        low + 0.0005,
-        f"Predicted\nIngress\n{start.jd - 2400000 - int(start.jd - 2400000):.3f}",
-        horizontalalignment="center",
-        c="r",
-    )
-    plt.text(
-        end.jd - 2400000,
-        low + 0.0005,
-        f"Predicted\nEgress\n{end.jd - 2400000 - int(end.jd - 2400000):.3f}",
-        horizontalalignment="center",
-        c="r",
-    )
+    _mark_ingress_egress(ax, start, end, low, 1.025)
 
     plt.ylim(low, high)
-    plt.xlabel("Barycentric Julian Date (TDB)", fontname="Arial")
-    plt.ylabel("Relative Flux (normalized)", fontname="Arial")
-    plt.title(
-        f"TIC {tess_info.tic_id}.01   UT{date_obs}\nPaul P. Feder Observatory 0.4m "
-        f"({phot_filter} filter, {exposure_time} exp, "
-        f"fap {photometry['aperture'][0].value:.0f}"
-        f"-{photometry['annulus_inner'][0].value:.0f}"
-        f"-{photometry['annulus_outer'][0].value:.0f})\n",
-        fontsize=14,
-        fontname="Arial",
-    )
+    _label_plot(ax, photometry, tess_info)
     plt.legend(loc="upper center", frameon=False, fontsize=8, bbox_to_anchor=(0.6, 1.0))
     ax.set_yticks(grid_y_ticks)
     plt.grid()
@@ -387,3 +398,91 @@ def plot_transit_lightcurve(
         Path(save_as).parent.mkdir(parents=True, exist_ok=True)
 
     plt.savefig(save_as, facecolor="w")
+
+
+def _scaled_flux(photometry, star_id):
+    """The relative flux of a star divided by its median."""
+    flux = np.asarray(photometry["relative_flux"][photometry["star_id"] == star_id])
+    return flux / np.median(flux)
+
+
+def plot_comparison_lightcurves(
+    photometry, star_ids, tess_info, offset=0.05, save_as=None
+):
+    """Plot the light curves of comparison stars, one above the other.
+
+    Parameters
+    ----------
+
+    photometry : `stellarphot.PhotometryData`
+        The photometry of the night in one passband, with a ``relative_flux``
+        column.
+
+    star_ids : iterable of int
+        The ``star_id`` of each star to plot.
+
+    tess_info : `stellarphot.io.TOI`
+        The TESS information about the target.
+
+    offset : float, optional
+        The vertical distance between the light curves of adjacent stars, in
+        normalized flux.
+
+    save_as : str or `pathlib.Path`, optional
+        The path of the file to save the plot to. By default the plot is not
+        saved.
+
+    Returns
+    -------
+
+    `matplotlib.figure.Figure`
+        The figure with the plot.
+
+    Notes
+    -----
+    The relative flux of each star is divided by its median. The star with the
+    lowest number is at the bottom, and the legend is in the same order as the
+    light curves. The RMS in the legend is the scatter of the scaled flux.
+
+    The figure is not made with pyplot, so it does not have to be closed.
+
+    Any missing folders in ``save_as`` are created.
+    """
+    # The title and the predicted times are those of the first image.
+    photometry = photometry[np.argsort(photometry["bjd"])]
+
+    fig = Figure(figsize=(11, 8), layout="constrained")
+    ax = fig.add_subplot()
+    lowest, highest = np.inf, -np.inf
+    for i, star_id in enumerate(sorted(star_ids)):
+        flux = _scaled_flux(photometry, star_id)
+        times = photometry["bjd"][photometry["star_id"] == star_id]
+        shifted = flux + i * offset
+        ax.plot(
+            (times - 2400000 * u.day).jd,
+            shifted,
+            ".",
+            ms=4,
+            label=f"C{star_id} (RMS={np.std(flux):.5f})",
+        )
+        lowest = min(lowest, shifted.min())
+        highest = max(highest, shifted.max())
+
+    # Leave room under the light curves for the labels of the dashed lines.
+    height = highest - lowest
+    bottom, top = lowest - 0.2 * height, highest + 0.05 * height
+    start, end = _predicted_ingress_egress(photometry, tess_info)
+    _mark_ingress_egress(ax, start, end, bottom, top)
+    ax.set_ylim(bottom, top)
+
+    _label_plot(ax, photometry, tess_info)
+    handles, _ = ax.get_legend_handles_labels()
+    ax.legend(
+        handles=handles[::-1], loc="upper left", bbox_to_anchor=(1, 1), frameon=False
+    )
+    ax.grid()
+
+    if save_as is not None:
+        Path(save_as).parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(save_as, facecolor="w")
+    return fig

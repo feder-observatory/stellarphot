@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from stellarphot.gui.tess_report import (
+    ComparisonLightCurves,
     FieldImages,
     ObservationNotes,
     files_table,
@@ -14,6 +15,7 @@ from stellarphot.io.tess_report import TessReport
 from stellarphot.io.tests.test_tess_report import (
     labeled_photometry,
     night_with_transit,
+    photometry_with_seven_comparisons,
     star_coord,
     write_inputs,
     write_tic_info,
@@ -140,6 +142,78 @@ def test_field_images_save(field_images, report, mocker):
     assert field_path.name in field_images.message.value
 
 
+@pytest.fixture
+def comparison_curves(tmp_path):
+    photometry = photometry_with_seven_comparisons()
+    return ComparisonLightCurves(night_with_transit(photometry, tmp_path))
+
+
+def test_comparison_lightcurves_start(comparison_curves):
+    # The list has every used comparison star, named as in the field image,
+    # with the default stars selected, and a plot is already showing. The
+    # largest scatter of a selected star is 0.009, so the offset starts at 0.04.
+    stars = comparison_curves.stars
+    assert [label for label, _ in stars.options] == [
+        "C2",
+        "C4",
+        "C6",
+        "C9",
+        "C12",
+        "C15",
+        "C18",
+    ]
+    assert stars.value == (2, 4, 6, 9, 12)
+    assert comparison_curves.offset.value == pytest.approx(0.04)
+    assert bytes(comparison_curves.plot.value).startswith(b"\x89PNG")
+
+
+def test_comparison_lightcurves_offset_stays_on_the_slider(tmp_path):
+    # Four times the scatter of a very noisy star is more than the slider
+    # allows, so the offset starts at the top of the slider.
+    photometry = photometry_with_seven_comparisons()
+    photometry["relative_flux"][photometry["star_id"] == 6] = [0.05, 0.13]
+    report = night_with_transit(photometry, tmp_path)
+    assert ComparisonLightCurves(report).offset.value == 0.5
+
+
+def test_comparison_lightcurves_redraw_and_save(comparison_curves):
+    # Changing the stars or the offset redraws the plot, and the button saves
+    # the plot that is showing under its report name.
+    report = comparison_curves.report
+    path = report.folder / report.names.compstar_lightcurves
+    first = comparison_curves.plot.value
+
+    comparison_curves.stars.value = (6, 15)
+    second = comparison_curves.plot.value
+    assert second != first
+    comparison_curves.offset.value = 0.2
+    assert comparison_curves.plot.value not in (first, second)
+    # Nothing is saved until the button is clicked.
+    assert not path.exists()
+
+    comparison_curves.save_button.click()
+
+    assert path.read_bytes() == comparison_curves.plot.value
+    assert f"Wrote <b>{path.name}</b>" in comparison_curves.message.value
+    # After another change the plot showing is no longer the one saved.
+    comparison_curves.offset.value = 0.1
+    assert "Wrote" not in comparison_curves.message.value
+
+
+def test_comparison_lightcurves_with_no_star_selected(comparison_curves):
+    # With nothing selected there is nothing to plot, so the student is told
+    # to select a star, no old plot stays on screen, and no file is written.
+    comparison_curves.stars.value = ()
+    assert comparison_curves.plot.layout.display == "none"
+    comparison_curves.save_button.click()
+    assert "Select at least one" in comparison_curves.message.value
+    assert not comparison_curves.report.folder.exists()
+
+    # The plot comes back when a star is selected.
+    comparison_curves.stars.value = (6,)
+    assert comparison_curves.plot.layout.display != "none"
+
+
 def test_files_table(report):
     # The table is how a student sees what is left to do. With only the seeing
     # profile made, that file should be shown as made, and a missing file
@@ -148,7 +222,7 @@ def test_files_table(report):
 
     rows = files_table(report).value.split("<tr>")[2:]
 
-    assert len(rows) == 8
+    assert len(rows) == 9
     made = [row for row in rows if "in the folder" in row]
     assert len(made) == 1
     assert report.names.seeing_profile in made[0]
