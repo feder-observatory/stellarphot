@@ -245,6 +245,7 @@ def _add_error_bars(ax, points, errors):
         fmt="none",
         ecolor=points.get_color(),
         elinewidth=0.5,
+        alpha=0.5,
     )
 
 
