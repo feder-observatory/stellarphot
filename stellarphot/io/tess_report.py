@@ -221,8 +221,7 @@ class TessReport:
         up like the field pictures. It is tile-compressed, as the ``fpack``
         program does. Pixels that are decimal numbers are rounded to 1/16 of
         the noise of the image, which makes a calibrated image about five
-        times smaller; pixels that are whole numbers are kept exactly. Nothing
-        is done if the image is already that copy.
+        times smaller. Nothing is done if the image is already that copy.
         """
         path = self.folder / self.names.plate_solved_image
         if path.exists() and path.samefile(self.image_path):

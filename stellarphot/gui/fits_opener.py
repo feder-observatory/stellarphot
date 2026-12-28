@@ -90,9 +90,7 @@ class FitsOpener:
         file, after a first one with no pixels, and
         `astropy.nddata.CCDData.read` does not look for it there.
         """
-        with fits.open(self.path) as hdus:
-            compressed = len(hdus) > 1 and isinstance(hdus[1], fits.CompImageHDU)
-            return 1 if compressed and hdus[0].header["NAXIS"] == 0 else 0
+        return 1 if self.path.suffix == ".fz" else 0
 
     @property
     def path(self):
@@ -125,10 +123,7 @@ class FitsOpener:
         image_widget : `astrowidgets.bqplot.ImageWidget`
             The widget into which to load the image.
         """
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=FITSFixedWarning)
-            warnings.filterwarnings("ignore", category=fits.verify.VerifyWarning)
-            image_widget.load_image(str(self.path))
+        image_widget.load_image(self.ccd)
 
     def set_file(self, file, directory=None):
         """
