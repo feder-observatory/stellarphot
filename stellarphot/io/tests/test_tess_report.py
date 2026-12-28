@@ -403,7 +403,7 @@ def test_files(photometry, tmp_path):
         "_seeing-profile.png": "This notebook",
         "_field.png": "This notebook",
         "_field-zoom.png": "This notebook",
-        "_WCS.fits": "This notebook",
+        "_WCS.fits.fz": "This notebook",
         "_notes.txt": "This notebook, step 7",
     }
     assert [path.name.removeprefix(report.names.base_name) for path, _, _ in files] == (
@@ -431,10 +431,18 @@ def test_files(photometry, tmp_path):
 )
 def test_copy_image(photometry, tmp_path, suffix, compress):
     # The report needs the plate-solved image itself, under its report name.
-    # The copy must be the chosen file exactly as it is (not turned north up
-    # like the field pictures), and a compressed image must end up as a plain
-    # FITS file, since the report name ends in .fits.
+    # That name ends in .fits.fz, so the copy must be a tile-compressed FITS
+    # file, much smaller than the image. Its pixels must be those of the
+    # chosen image (not turned north up like the field pictures), changed by
+    # no more than a small part of the noise, and its header, which holds the
+    # sky solution, must be kept. An image that is itself compressed with gzip
+    # or bzip2 must give the same copy.
     image_path, *others = write_inputs(photometry, tmp_path)
+    # Give the image a noisy sky and 4-byte pixels, as a calibrated image has.
+    star, header = fits.getdata(image_path, header=True)
+    pixels = (star + fake_sky()).astype("float32")
+    fits.writeto(image_path, pixels, header, overwrite=True)
+    header = fits.getheader(image_path)
     original = image_path.read_bytes()
     if compress:
         image_path = image_path.rename(image_path.with_name(IMAGE_NAME + suffix))
@@ -443,8 +451,14 @@ def test_copy_image(photometry, tmp_path, suffix, compress):
 
     copy = report.copy_image()
 
-    assert copy == report.folder / f"{report.names.base_name}_WCS.fits"
-    assert copy.read_bytes() == original
+    assert copy == report.folder / f"{report.names.base_name}_WCS.fits.fz"
+    with fits.open(copy) as hdus:
+        assert isinstance(hdus[1], fits.CompImageHDU)
+        # The noise of the sky is 10, so this is 5% of the noise.
+        np.testing.assert_allclose(hdus[1].data, pixels, atol=0.5)
+        for key, value in header.items():
+            assert hdus[1].header[key] == value
+    assert copy.stat().st_size < len(original) / 2
 
 
 def test_copy_image_when_the_copy_is_chosen(photometry, tmp_path):
