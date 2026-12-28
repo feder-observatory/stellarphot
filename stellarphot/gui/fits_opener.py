@@ -77,8 +77,22 @@ class FitsOpener:
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=FITSFixedWarning)
             warnings.filterwarnings("ignore", category=fits.verify.VerifyWarning)
-            ccd = CCDData.read(self.path)
+            ccd = CCDData.read(self.path, hdu=self._image_hdu())
         return ccd
+
+    def _image_hdu(self):
+        """
+        The number of the HDU to read the image and its header from.
+
+        Notes
+        -----
+        A tile-compressed image (``.fits.fz``) is in the second HDU of its
+        file, after a first one with no pixels, and
+        `astropy.nddata.CCDData.read` does not look for it there.
+        """
+        with fits.open(self.path) as hdus:
+            compressed = len(hdus) > 1 and isinstance(hdus[1], fits.CompImageHDU)
+            return 1 if compressed and hdus[0].header["NAXIS"] == 0 else 0
 
     @property
     def path(self):
@@ -91,7 +105,7 @@ class FitsOpener:
         if not self._header or self._fc.selected != self._selected_cache:
             self._selected_cache = self._fc.selected
             try:
-                self._header = fits.getheader(self.path)
+                self._header = fits.getheader(self.path, self._image_hdu())
             except OSError:
                 return
 

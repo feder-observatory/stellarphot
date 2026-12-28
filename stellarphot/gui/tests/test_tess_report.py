@@ -68,6 +68,18 @@ def test_field_images_shows_the_stars_of_the_source_list(field_images):
     assert list(Path.cwd().iterdir()) == []
 
 
+def test_field_images_of_the_copy_of_the_image(tmp_path):
+    # On a later visit a student may choose the compressed copy of the image
+    # in the report folder as the image. The field images must be drawn from
+    # it just as they are from the image itself.
+    paths = write_inputs(photometry_on_image(), tmp_path)
+    copy = TessReport.from_files(*paths).copy_image()
+
+    images = FieldImages(TessReport.from_files(copy, *paths[1:]))
+
+    assert set(images.viewer.generate_table()["star_id"]) == {1, 2, 4, 6, 9, 12, 15}
+
+
 def test_field_images_circles_the_target(tmp_path):
     # With two TESS targets in the source list, the report's images could mark
     # the wrong star as the target.
