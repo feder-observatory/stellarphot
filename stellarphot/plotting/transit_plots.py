@@ -360,6 +360,13 @@ def plot_transit_lightcurve(
         detrended_by.append("SPP")
     if mod.params["width_trend"].vary:
         detrended_by.append("Width")
+    # What the legend says was removed from the two binned rows.
+    if detrended_by:
+        detrending = ", ".join(detrended_by) + " detrended"
+        detrending_with_fit = detrending + " with transit fit"
+    else:
+        detrending = "no detrending"
+        detrending_with_fit = "no detrending, with transit fit"
 
     # The red row: trends fitted to the out-of-transit points alone.
     flux_oot_detrend = mod.data_detrended_outside_transit(
@@ -395,7 +402,7 @@ def plot_transit_lightcurve(
         ".",
         c="r",
         ms=4,
-        label=f"rel_flux_T1 ({detrended_by})(RMS={rel_detrended_flux_rms:.5f}), "
+        label=f"rel_flux_T1 ({detrending}) (RMS={rel_detrended_flux_rms:.5f}), "
         f"(bin size={bin_size})",
     )
 
@@ -405,8 +412,8 @@ def plot_transit_lightcurve(
         ".",
         c="g",
         ms=4,
-        label=f"rel_flux_T1 ({detrended_by} with transit fit)(RMS={rel_model_rms:.5f}),"
-        f" (bin size={bin_size})",
+        label=f"rel_flux_T1 ({detrending_with_fit}) (RMS={rel_model_rms:.5f}), "
+        f"(bin size={bin_size})",
     )
     plt.plot(
         mod.times,
