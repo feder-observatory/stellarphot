@@ -425,7 +425,9 @@ def test_copy_image(photometry, tmp_path):
     # sky solution, must be kept.
     image_path, *others = write_inputs(photometry, tmp_path)
     # Give the image a noisy sky and 4-byte pixels, as a calibrated image has.
-    star, header = fits.getdata(image_path, header=True)
+    # Read without memory mapping: a mapped array keeps the file open, and
+    # Windows will not replace an open file.
+    star, header = fits.getdata(image_path, header=True, memmap=False)
     pixels = (star + fake_sky()).astype("float32")
     fits.writeto(image_path, pixels, header, overwrite=True)
     header = fits.getheader(image_path)
