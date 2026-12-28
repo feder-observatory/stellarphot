@@ -138,6 +138,25 @@ def _model_legend(ax):
     return ax.get_lines()[3].get_label()
 
 
+def _error_bars(ax):
+    # The sets of error bars drawn on the axes, in the order drawn. Each set is
+    # the time, the bottom and the top of every bar in it.
+    sets = []
+    for container in ax.containers:
+        (bars,) = container.lines[2]
+        ends = np.array(bars.get_segments())
+        sets.append((ends[:, 0, 0], ends[:, 0, 1], ends[:, 1, 1]))
+    return sets
+
+
+def _assert_bars_are_on(bars, points, errors):
+    # Each bar is centered on its point and reaches one error above and below.
+    times, bottom, top = bars
+    np.testing.assert_allclose(times, points.get_xdata())
+    np.testing.assert_allclose(bottom, points.get_ydata() - errors)
+    np.testing.assert_allclose(top, points.get_ydata() + errors)
+
+
 def test_blue_row_rms_is_scatter_of_plotted_points():
     # The RMS shown for the top row must describe the points drawn in it.
     ax, photometry, mod = _plot_night()
@@ -170,6 +189,32 @@ def test_rows_are_spaced_by_row_spacing(row_spacing):
     np.testing.assert_allclose(red.get_ydata(), detrended - spacing)
     np.testing.assert_allclose(green.get_ydata(), detrended - 2 * spacing)
     np.testing.assert_allclose(green_model.get_ydata(), detrended_model - 2 * spacing)
+
+
+def test_binned_rows_have_error_bars():
+    # The two rows of binned points have error bars, which are the errors the
+    # model was fit with. The unbinned top row has none: its points are too
+    # close together for bars to be read.
+    ax, _, mod = _plot_night()
+    _, red, green = ax.get_lines()[:3]
+    errors = 1 / mod.weights
+
+    red_bars, green_bars = _error_bars(ax)
+
+    _assert_bars_are_on(red_bars, red, errors)
+    _assert_bars_are_on(green_bars, green, errors)
+
+
+def test_no_error_bars_for_a_model_without_errors():
+    # A model that was given no flux errors has none to draw, and the plot is
+    # still made.
+    photometry, binned, tess_info, midpoint = _make_night()
+    mod = _make_model(binned, midpoint)
+    mod.weights = None
+
+    plot_transit_lightcurve(photometry, mod, tess_info, _BIN_SIZE)
+
+    assert _error_bars(matplotlib.pyplot.gcf().axes[0]) == []
 
 
 @pytest.mark.parametrize(
@@ -227,7 +272,8 @@ def _make_comparison_night():
     # The test night with three stars, whose fluxes have different sizes and
     # scatters. The rows are grouped by star, with the times of each star
     # running backward. Each star's flux has a trend with airmass, and noise
-    # that repeats +, -, -, +, which has no trend with airmass of its own.
+    # that repeats +, -, -, +, which has no trend with airmass of its own. The
+    # error of each flux is twice the size of that noise.
     photometry, _, tess_info, midpoint = _make_night()
     stars = []
     for star_id, level in [(12, 0.5), (3, 2.0), (7, 1.0)]:
@@ -236,6 +282,7 @@ def _make_comparison_night():
         noise = star_id / 1000 * np.resize([1, -1, -1, 1], _N_POINTS)
         trend = 0.2 * (star["airmass"] - np.mean(star["airmass"]))
         star["relative_flux"] = level * (1 + noise + trend)
+        star["relative_flux_error"] = level * 2 * star_id / 1000
         stars.append(star)
     return vstack(stars), tess_info, midpoint
 
@@ -265,6 +312,20 @@ def test_comparison_lightcurves_are_scaled_and_offset():
         assert curve.get_xdata().min() == pytest.approx(_START_BJD - 2400000)
 
 
+def test_comparison_lightcurves_have_error_bars():
+    # Each point has an error bar, which is the error of the star's relative
+    # flux scaled the same way as the flux: here twice the scatter of the curve.
+    photometry, tess_info, _ = _make_comparison_night()
+
+    fig = plot_comparison_lightcurves(photometry, [12, 3], tess_info, offset=0.1)
+
+    ax = fig.axes[0]
+    all_bars = _error_bars(ax)
+    assert len(all_bars) == 2
+    for curve, star_id, bars in zip(ax.get_lines(), [3, 12], all_bars, strict=True):
+        _assert_bars_are_on(bars, curve, 2 * star_id / 1000)
+
+
 def test_comparison_lightcurves_match_the_transit_plot():
     # The two plots go in the same report, so the title, the time axis and the
     # predicted ingress and egress must be the same in both.
@@ -276,7 +337,8 @@ def test_comparison_lightcurves_match_the_transit_plot():
     assert ax.get_title() == main_ax.get_title()
     assert ax.get_xlabel() == main_ax.get_xlabel()
     assert [t.get_text() for t in ax.texts] == [t.get_text() for t in main_ax.texts]
-    lines = [line.get_segments()[0][0, 0] for line in ax.collections]
+    # The dashed lines are drawn last, after the error bars.
+    lines = [line.get_segments()[0][0, 0] for line in ax.collections[-2:]]
     half = _DURATION.value / 2
     np.testing.assert_allclose(
         lines, midpoint.jd - 2400000 + np.array([-half, half]), rtol=0, atol=1e-6

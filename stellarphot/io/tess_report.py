@@ -452,7 +452,7 @@ class TessReport:
             they are plotted, rounded up to a multiple of 0.01.
         """
         night = self._night()
-        scatter = max(np.std(_detrended_flux(night, star)) for star in star_ids)
+        scatter = max(np.std(_detrended_flux(night, star)[0]) for star in star_ids)
         return float(np.ceil(400 * scatter) / 100)
 
     def plot_comparison_lightcurves(self, star_ids, offset):
