@@ -266,6 +266,28 @@ def test_model_legend_period_limb_darkening_and_inclination():
     assert re.search(r"a/R\*=[0-9.]+, i=90\.0, ", label)
 
 
+@pytest.mark.parametrize(
+    "trends, red_words, green_words",
+    [
+        (
+            dict(fit_airmass=True, fit_spp=True),
+            "(Airmass, SPP detrended)",
+            "(Airmass, SPP detrended with transit fit)",
+        ),
+        (dict(), "(no detrending)", "(no detrending, with transit fit)"),
+    ],
+)
+def test_legend_names_the_trends_in_words(trends, red_words, green_words):
+    # The legend entries of the two binned rows name the trends that were
+    # removed in plain words; they used to show a Python list, which was
+    # "[]" when nothing was removed.
+    ax, _, _ = _plot_night(model_options=TransitModelOptions(**trends))
+    _, red, green = ax.get_lines()[:3]
+
+    assert red.get_label().startswith(f"rel_flux_T1 {red_words} (RMS=")
+    assert green.get_label().startswith(f"rel_flux_T1 {green_words} (RMS=")
+
+
 def test_plot_is_saved_in_working_directory_by_default(saved_plot):
     # Without save_as, the plot is saved under its old name in the current
     # directory, so existing callers see no change.
