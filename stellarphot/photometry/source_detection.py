@@ -383,6 +383,22 @@ def source_detection(
     else:
         sources = daofind(ccd - sky_per_pix_avg)
 
+    if sources is None:
+        # photutils returns None (not an empty table) when nothing is
+        # detected, e.g. a blank frame or a threshold set too high.
+        # Substitute an empty table with the columns the rest of this
+        # function and its callers rely on, so that no detections is
+        # reported as an empty SourceListData instead of a TypeError.
+        sources = Table(
+            {
+                "id": np.array([], dtype=int),
+                "x_centroid": np.array([], dtype=float),
+                "y_centroid": np.array([], dtype=float),
+                "peak": np.array([], dtype=float),
+                "flux": np.array([], dtype=float),
+            }
+        )
+
     # Identify sources near the edge of the image and remove them
     # from the source list.
     padding_smt = ""
@@ -612,6 +628,10 @@ def fast_fwhm_from_image(
         threshold=20,
         padding=padding,
     )
+
+    if len(block_sources) == 0:
+        # No sources in the image, so there is no FWHM to estimate.
+        return np.nan
 
     # Reverse sort by peak flux
     block_sources.sort("peak", reverse=True)
