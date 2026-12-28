@@ -231,14 +231,25 @@ class _NotesFields(BaseModel):
 
     observers: str = Field(
         "",
-        title="Observers/observatory",
+        title="Observers",
         json_schema_extra={
             "tooltip": (
-                "First and last names of the observers, a slash, then the "
-                "observatory's short name. SG1 needs a named person to ask later, so "
-                'not "we" or only a team name.'
+                "First and last names of the observers. SG1 needs a named person to "
+                'ask later, so not "we" or only a team name.'
             ),
-            "placeholder": "for example: Ann Lee and Matt Craig/Feder",
+            "placeholder": "for example: Ann Lee and Matt Craig",
+        },
+    )
+    observatory: str = Field(
+        "",
+        title="Observatory",
+        json_schema_extra={
+            "tooltip": (
+                "The observatory's short name, which goes after the observers and a "
+                "slash. It starts as the name of the observatory saved with your "
+                "photometry."
+            ),
+            "placeholder": "for example: Feder",
         },
     )
     coverage: Literal["full", "ingress", "egress"] = Field(
@@ -435,8 +446,9 @@ class ObservationNotes:
     Notes
     -----
     The aperture radius, star width and predicted mid-transit time, with its
-    uncertainty, start with the values from the files of the report, as does
-    the TOI number if the TIC info file has it. TFOP SG1
+    uncertainty, start with the values from the files of the report, as do
+    the name of the observatory, if the photometry has one, and the TOI
+    number, if the TIC info file has it. TFOP SG1
     asks for the predicted time and uncertainty shown on the TESS Transit
     Finder, which can differ from those of the TIC info file. When the
     measured or the predicted mid-transit time is typed in, the minutes early
@@ -450,7 +462,9 @@ class ObservationNotes:
         # Whether the minutes early or late were worked out from the two times.
         self._timing_from_times = False
         predicted, tc_error = report.predicted_transit()
+        observatory = report.photometry.observatory
         start = dict(
+            observatory=observatory.name if observatory else "",
             aperture=f"{report.typical_aperture.to_value('arcsec'):.1f}",
             fwhm=f"{report.typical_fwhm.to_value('arcsec'):.1f}",
             predicted_tc=short_bjd(predicted.tdb.jd),
