@@ -447,8 +447,14 @@ def test_transit_create_model():
 
 
 def _make_transit_model_with_data(
-    noise_dev=1e-1, with_airmass=False, with_width=False, with_spp=False
+    noise_dev=1e-1,
+    with_airmass=False,
+    with_width=False,
+    with_spp=False,
+    coverage=1.3,
 ):
+    # ``coverage`` is the length of the night in units of the transit
+    # duration, centered on the transit.
     tmod = TransitModelFit()
 
     tmod.setup_model(**DEFAULT_TESTING_PARAMS)
@@ -456,9 +462,9 @@ def _make_transit_model_with_data(
     t0 = DEFAULT_TESTING_PARAMS["t0"]
     duration = DEFAULT_TESTING_PARAMS["duration"]
 
-    # Last factor ensures some out of transit data
-    start = t0 - duration / 2 * 1.3
-    end = t0 + duration / 2 * 1.3
+    # A coverage above one ensures some out of transit data
+    start = t0 - duration / 2 * coverage
+    end = t0 + duration / 2 * coverage
 
     times = np.linspace(start, end, num=100)
     tmod.times = times
@@ -625,6 +631,123 @@ def test_transit_data_detrend():
 
     np.testing.assert_allclose(tmod.data_light_curve(detrend_by="all"), no_trends.data)
     np.testing.assert_allclose(tmod.data - no_trends.data, _expected_trend(tmod))
+
+
+# The transit of ``_make_transit_model_with_data`` as the tests of
+# ``data_detrended_outside_transit`` bound it: 1.2 times the duration used to
+# set the model up, so that no point touched by the planet (which starts to
+# cross the edge of the star a little before that duration begins) counts as
+# out of transit.
+_INGRESS = DEFAULT_TESTING_PARAMS["t0"] - 0.6 * DEFAULT_TESTING_PARAMS["duration"]
+_EGRESS = DEFAULT_TESTING_PARAMS["t0"] + 0.6 * DEFAULT_TESTING_PARAMS["duration"]
+
+
+def _make_night_with_unfitted_trends(level=1.0, fit_trends=True):
+    # A noiseless night three transit durations long whose data carry all
+    # three trends, with the trend coefficients of the model put back to
+    # zero, as they are before a fit: any trend removed from these data has
+    # to be found from the data. The data are scaled by ``level``, and
+    # ``fit_trends`` says whether the trends are set to vary. Also returns
+    # the same night made with no trends.
+    tmod = _make_transit_model_with_data(
+        noise_dev=0, with_airmass=True, with_width=True, with_spp=True, coverage=3
+    )
+    tmod.data = level * tmod.data
+    for trend in tmod._all_detrend_params:
+        tmod.params[f"{trend}_trend"].set(value=0.0, vary=fit_trends)
+
+    no_trends = _make_transit_model_with_data(noise_dev=0, coverage=3)
+    return tmod, no_trends
+
+
+def test_detrend_outside_transit_finds_trends_without_a_transit_fit():
+    # Issue #795: the trends are fitted to the out-of-transit points alone,
+    # with no transit model, and the result is put on a scale where the
+    # out-of-transit level is one. The data here are 3 percent low overall.
+    tmod, no_trends = _make_night_with_unfitted_trends(level=0.97)
+
+    detrended = tmod.data_detrended_outside_transit(_INGRESS, _EGRESS)
+
+    # The trend-free night is one outside transit, so it is the answer.
+    np.testing.assert_allclose(detrended, no_trends.data, atol=1e-10)
+
+
+def test_detrend_outside_transit_does_not_fit_a_trend_that_is_held():
+    # A trend that is not set to vary is not fitted: it is subtracted with
+    # the coefficient it is held at, and the result is scaled to the
+    # out-of-transit level. The width is held here at 0.03, which is not the
+    # trend in the data, and the other two at zero.
+    tmod, _ = _make_night_with_unfitted_trends(level=0.97, fit_trends=False)
+    tmod.params["width_trend"].value = 0.03
+
+    detrended = tmod.data_detrended_outside_transit(_INGRESS, _EGRESS)
+
+    expected = tmod.data - 0.03 * tmod._centered_covariate("width")
+    outside = (tmod.times < _INGRESS) | (tmod.times > _EGRESS)
+    np.testing.assert_allclose(detrended, expected / expected[outside].mean())
+
+
+def test_detrend_outside_transit_uses_the_weights():
+    # Each point is weighted as in the transit fit, where the weight
+    # multiplies the residual: with no trend being fit, the level is the
+    # mean of the out-of-transit data weighted by the weights squared.
+    tmod, _ = _make_night_with_unfitted_trends(fit_trends=False)
+    tmod.weights = np.linspace(1, 3, len(tmod.data))
+
+    detrended = tmod.data_detrended_outside_transit(_INGRESS, _EGRESS)
+
+    outside = (tmod.times < _INGRESS) | (tmod.times > _EGRESS)
+    level = np.average(tmod.data[outside], weights=tmod.weights[outside] ** 2)
+    np.testing.assert_allclose(detrended, tmod.data / level)
+
+
+def test_detrend_outside_transit_leaves_out_masked_points():
+    # Binning a table whose columns have no units leaves the empty bins of
+    # a gap in the night masked, with a flux of zero under the mask. Those
+    # are not measurements: they stay out of the fit and come back masked.
+    tmod, no_trends = _make_night_with_unfitted_trends()
+    empty = np.zeros(len(tmod.data), dtype=bool)
+    empty[2:5] = True
+    tmod.data = np.ma.array(np.where(empty, 0.0, tmod.data), mask=empty)
+
+    detrended = tmod.data_detrended_outside_transit(_INGRESS, _EGRESS)
+
+    np.testing.assert_array_equal(np.ma.getmaskarray(detrended), empty)
+    np.testing.assert_allclose(detrended[~empty], no_trends.data[~empty], atol=1e-10)
+
+
+def test_detrend_outside_transit_needs_ingress_before_egress():
+    # With the two times the wrong way round every point would count as out
+    # of transit and the transit itself would be fitted as a trend.
+    tmod, _ = _make_night_with_unfitted_trends()
+
+    with pytest.raises(ValueError, match="ingress must be before the egress"):
+        tmod.data_detrended_outside_transit(_EGRESS, _INGRESS)
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_detrend_outside_transit_warns_when_one_side_has_no_data(side):
+    # A partial transit: the trend is still fitted to the side that has
+    # out-of-transit points, with a warning that the other side has none.
+    tmod, no_trends = _make_night_with_unfitted_trends()
+    if side == "before":
+        ingress, egress = _INGRESS, tmod.times[-1] + 1
+    else:
+        ingress, egress = tmod.times[0] - 1, _EGRESS
+
+    with pytest.warns(AstropyUserWarning, match="only one side"):
+        detrended = tmod.data_detrended_outside_transit(ingress, egress)
+
+    np.testing.assert_allclose(detrended, no_trends.data, atol=1e-8)
+
+
+def test_detrend_outside_transit_needs_enough_out_of_transit_points():
+    # Three trends and a level cannot be found from fewer than four points;
+    # here only three points are outside the transit.
+    tmod, _ = _make_night_with_unfitted_trends()
+
+    with pytest.raises(ValueError, match="out-of-transit points"):
+        tmod.data_detrended_outside_transit(tmod.times[3], tmod.times[-1] + 1)
 
 
 def test_trends_do_not_move_the_level_of_the_light_curve():

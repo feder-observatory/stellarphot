@@ -275,6 +275,8 @@ def plot_transit_lightcurve(
     high=1.06,
     row_spacing=0.04,
     save_as=None,
+    ingress=None,
+    egress=None,
 ):
     """Plot a transit light curve in the layout TFOP SG1 asks for.
 
@@ -310,6 +312,11 @@ def plot_transit_lightcurve(
         in the current directory under a name made from the target, date,
         telescope and filter.
 
+    ingress, egress : float, optional
+        The times, as BJD - 2400000, before and after which points count as
+        out of transit when detrending the red row. By default the predicted
+        start and end of the transit.
+
     Returns
     -------
 
@@ -323,6 +330,12 @@ def plot_transit_lightcurve(
 
     Only the two rows of binned points have error bars, since the unbinned
     points are too close together for bars to be read.
+
+    The red row is detrended with trends fitted to the out-of-transit points
+    only; see
+    `~stellarphot.transit_fitting.TransitModelFit.data_detrended_outside_transit`.
+    Set ``ingress`` and ``egress`` if the transit is not where predicted. The
+    dashed lines stay at the predicted times.
 
     Any missing folders in ``save_as`` are created.
 
@@ -348,12 +361,19 @@ def plot_transit_lightcurve(
     if mod.params["width_trend"].vary:
         detrended_by.append("Width")
 
+    # The red row: trends fitted to the out-of-transit points alone.
+    flux_oot_detrend = mod.data_detrended_outside_transit(
+        start.jd - 2400000 if ingress is None else ingress,
+        end.jd - 2400000 if egress is None else egress,
+    )
+    rel_detrended_flux_rms = np.std(flux_oot_detrend)
+
+    # The green row: trends from the fit of the transit and trends together.
     flux_full_detrend = mod.data_light_curve(detrend_by="all")
     flux_full_detrend_model = mod.model_light_curve(detrend_by="all")
-    rel_detrended_flux = flux_full_detrend / np.mean(flux_full_detrend)
-
-    rel_detrended_flux_rms = np.std(rel_detrended_flux)
-    rel_model_rms = np.std(flux_full_detrend_model - rel_detrended_flux)
+    rel_model_rms = np.std(
+        flux_full_detrend_model - flux_full_detrend / np.mean(flux_full_detrend)
+    )
 
     # The scatter of the unbinned points drawn in the top row; NaN points are
     # not drawn, so they are left out of it.
@@ -371,7 +391,7 @@ def plot_transit_lightcurve(
 
     (red_row,) = plt.plot(
         mod.times,
-        flux_full_detrend - row_spacing,
+        flux_oot_detrend - row_spacing,
         ".",
         c="r",
         ms=4,

@@ -253,6 +253,9 @@ Other Changes and Additions
 
 Bug Fixes
 ^^^^^^^^^
++ The red (detrended) row of the transit plot is now detrended using only the
+  out-of-transit points, as the TFOP SG1 guidelines ask, instead of repeating
+  the green row. [#835]
 + ``CatalogData.from_vizier(..., clip_by_frame=True)`` now accepts a WCS
   instead of raising ``AttributeError``, and raises a clear ``ValueError``
   when the frame size is unknown. [#812]

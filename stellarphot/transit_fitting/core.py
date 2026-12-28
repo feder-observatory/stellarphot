@@ -1007,6 +1007,127 @@ class TransitModelFit:
 
         return data
 
+    def data_detrended_outside_transit(self, ingress, egress):
+        """
+        The data with the trends removed that the out-of-transit points
+        alone give, on a scale where the out-of-transit level is one.
+
+        Parameters
+        ----------
+        ingress : float
+            Time at which the transit starts, in the units of ``times``.
+            Points earlier than this are out of transit.
+
+        egress : float
+            Time at which the transit ends, in the units of ``times``.
+            Points later than this are out of transit.
+
+        Returns
+        -------
+        `numpy.ma.MaskedArray`
+            The data, at every time, minus the trends and divided by the
+            fitted out-of-transit level. Points whose data are masked or not
+            finite are masked.
+
+        Raises
+        ------
+        ValueError
+            If ``ingress`` is not before ``egress``, or if there are fewer
+            usable out-of-transit points than quantities to fit (the level
+            and one coefficient for each trend being fit).
+
+        Warns
+        -----
+        `~astropy.utils.exceptions.AstropyUserWarning`
+            If the out-of-transit points are all on one side of the
+            transit. The trends are fitted to that side alone.
+
+        Notes
+        -----
+        A level and a linear trend in each covariate whose trend is set to
+        vary are fitted by weighted linear least squares (with ``weights``)
+        to the out-of-transit points, with no transit model; a trend that is
+        not set to vary is subtracted with the coefficient it is held at.
+        ``fit`` need not have been run, and ``params`` is not changed.
+
+        The TFOP SG1 guidelines ask for this beside the data detrended with
+        the transit fit, as a check on that fit that assumes no transit
+        shape (issue #795).
+
+        Points whose data are masked, whose data, weight or covariates are
+        not finite, or whose weight is zero, are left out of the fit.
+        """
+        if not ingress < egress:
+            raise ValueError(
+                f"The ingress must be before the egress, but they are {ingress} "
+                f"and {egress}."
+            )
+
+        times = np.asarray(self.times, dtype=float)
+        # A masked point is not a measurement, whatever number is under the
+        # mask: binning a night that has a gap leaves a flux of zero there.
+        data = np.ma.filled(np.ma.asarray(self.data, dtype=float), np.nan)
+        weights = np.broadcast_to(
+            np.asarray(1.0 if self.weights is None else self.weights, dtype=float),
+            data.shape,
+        )
+
+        available = [
+            name
+            for name in self._all_detrend_params
+            if name in self._detrend_parameters
+        ]
+        fitted = [name for name in available if self.params[f"{name}_trend"].vary]
+
+        # A trend held at a fixed coefficient comes off as it is.
+        data = self._detrend(data, [name for name in available if name not in fitted])
+
+        # The same centered covariates as the transit fit uses, so the level
+        # fitted here means what ``baseline`` means there.
+        design = np.column_stack(
+            [np.ones(len(data))] + [self._centered_covariate(name) for name in fitted]
+        )
+
+        usable = (
+            np.isfinite(data)
+            & np.isfinite(design).all(axis=1)
+            & np.isfinite(weights)
+            & (weights > 0)
+        )
+        before = usable & (times < ingress)
+        after = usable & (times > egress)
+        outside = before | after
+
+        n_fitted = design.shape[1]
+        if outside.sum() < n_fitted:
+            raise ValueError(
+                f"Detrending needs at least {n_fitted} usable out-of-transit "
+                f"points to fit the level and {n_fitted - 1} trend(s), but "
+                f"only {outside.sum()} of the times are before {ingress} or "
+                f"after {egress}."
+            )
+
+        if not before.any() or not after.any():
+            warnings.warn(
+                "There are out-of-transit points on only one side of the "
+                "transit, so the trends removed from the out-of-transit "
+                "detrended light curve were fitted to that side alone and "
+                "may not hold across the transit.",
+                AstropyUserWarning,
+                stacklevel=2,
+            )
+
+        row_weights = weights[outside]
+        coefficients, *_ = np.linalg.lstsq(
+            design[outside] * row_weights[:, np.newaxis],
+            data[outside] * row_weights,
+            rcond=None,
+        )
+        level = coefficients[0]
+        trend = design[:, 1:] @ coefficients[1:]
+
+        return np.ma.masked_invalid((data - trend) / level)
+
     def model_light_curve(self, at_times=None, detrend_by=None):
         """
         Calculate the light curve corresponding to the model, optionally

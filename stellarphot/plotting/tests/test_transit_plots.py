@@ -120,6 +120,14 @@ def _plot_night(model_options=None, **kwargs):
     return ax, photometry, mod
 
 
+def _predicted_ingress_and_egress():
+    # The predicted start and end of the transit of the test night, in the
+    # units of the plot's time axis (BJD - 2400000).
+    half_duration = _DURATION.to_value(u.day) / 2
+    middle = _START_BJD + (_N_POINTS // 2) / 1440 - 2400000
+    return middle - half_duration, middle + half_duration
+
+
 @pytest.fixture(autouse=True)
 def _close_figures():
     yield
@@ -178,12 +186,15 @@ def test_rows_are_spaced_by_row_spacing(row_spacing):
     # The default spacing is the one the plot has always used.
     spacing = 0.04 if row_spacing is None else row_spacing
 
+    detrended_outside_transit = mod.data_detrended_outside_transit(
+        *_predicted_ingress_and_egress()
+    )
     detrended = mod.data_light_curve(detrend_by="all")
     detrended_model = mod.model_light_curve(detrend_by="all")
     _, red, green, green_model = ax.get_lines()[:4]
 
     # The red row is one spacing below the blue row, the green row two.
-    np.testing.assert_allclose(red.get_ydata(), detrended - spacing)
+    np.testing.assert_allclose(red.get_ydata(), detrended_outside_transit - spacing)
     np.testing.assert_allclose(green.get_ydata(), detrended - 2 * spacing)
     np.testing.assert_allclose(green_model.get_ydata(), detrended_model - 2 * spacing)
 
@@ -196,6 +207,31 @@ def test_binned_rows_have_error_bars():
     _, red, green = ax.get_lines()[:3]
 
     _assert_error_bars(ax, [red, green], [1 / mod.weights] * 2)
+
+
+def test_red_row_is_detrended_with_out_of_transit_points_only():
+    # Issue #795: the red row is detrended with a trend fitted to the points
+    # outside the predicted transit, with no transit model; it used to be a
+    # copy of the green row, which uses the trend from the transit fit.
+    ax, _, mod = _plot_night(model_options=TransitModelOptions(fit_airmass=True))
+    red = ax.get_lines()[1]
+
+    expected = mod.data_detrended_outside_transit(*_predicted_ingress_and_egress())
+    np.testing.assert_allclose(red.get_ydata(), expected - 0.04)
+
+    # The RMS in the legend entry is the scatter of the points drawn.
+    assert _legend_rms(red.get_label()) == pytest.approx(np.std(expected), abs=1e-5)
+
+
+def test_ingress_and_egress_set_the_out_of_transit_points(mocker):
+    # When ingress and egress are given they replace the predicted start
+    # and end of the transit as the limits of the red row's out-of-transit
+    # points.
+    detrend = mocker.spy(TransitModelFit, "data_detrended_outside_transit")
+
+    _plot_night(ingress=60000.62, egress=60000.70)
+
+    assert detrend.call_args.args[1:] == (60000.62, 60000.70)
 
 
 @pytest.mark.parametrize(
