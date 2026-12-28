@@ -529,7 +529,9 @@ def test_target_list_sets_target_coord_over_object_name(monkeypatch, has_target_
 def test_target_coord_is_image_center_without_list_or_resolvable_name(monkeypatch):
     # With no target list and an object name that cannot be resolved the
     # target is the center of the image. The image is not square, so this
-    # also checks that x and y are not swapped.
+    # also checks that x and y are not swapped. The viewer must say that
+    # the centre is being used, not fall back silently (#817), and the
+    # message must go away once a lookup succeeds.
     comparison_widget, ccd = _viewer_with_target()
     comparison_widget.ccd = ccd
 
@@ -543,6 +545,14 @@ def test_target_coord_is_image_center_without_list_or_resolvable_name(monkeypatc
     n_y, n_x = CCD_SHAPE
     center = ccd.wcs.pixel_to_world(n_x / 2, n_y / 2)
     assert comparison_widget.target_coord.separation(center) < 1e-6 * u.arcsec
+    message = comparison_widget._status_message.value
+    assert "Could not look up" in message
+    assert "centre of the image is being used as the target" in message
+
+    resolved = ccd.wcs.pixel_to_world(1000.0, 1000.0)
+    monkeypatch.setattr(cf.SkyCoord, "from_name", lambda _name: resolved)
+    comparison_widget._set_object()
+    assert comparison_widget._status_message.value == ""
 
 
 @pytest.mark.parametrize("n_targets", [0, 2])
