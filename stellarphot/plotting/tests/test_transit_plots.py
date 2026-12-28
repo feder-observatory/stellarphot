@@ -226,14 +226,16 @@ def test_save_as_saves_plot_only_at_that_path(tmp_path, saved_plot):
 def _make_comparison_night():
     # The test night with three stars, whose fluxes have different sizes and
     # scatters. The rows are grouped by star, with the times of each star
-    # running backward.
+    # running backward. Each star's flux has a trend with airmass, and noise
+    # that repeats +, -, -, +, which has no trend with airmass of its own.
     photometry, _, tess_info, midpoint = _make_night()
     stars = []
     for star_id, level in [(12, 0.5), (3, 2.0), (7, 1.0)]:
         star = photometry[::-1]
         star["star_id"] = star_id
-        noise = star_id / 1000 * (-1.0) ** np.arange(_N_POINTS)
-        star["relative_flux"] = level * (1 + noise)
+        noise = star_id / 1000 * np.resize([1, -1, -1, 1], _N_POINTS)
+        trend = 0.2 * (star["airmass"] - np.mean(star["airmass"]))
+        star["relative_flux"] = level * (1 + noise + trend)
         stars.append(star)
     return vstack(stars), tess_info, midpoint
 
@@ -241,14 +243,17 @@ def _make_comparison_night():
 def test_comparison_lightcurves_are_scaled_and_offset():
     # Each chosen star is scaled to 1 and shifted up by one more offset than
     # the star before it, in order of star number, whatever order they are
-    # given in. The legend has the star's name in the field image and the
-    # scatter of its scaled curve. No figure is left open in pyplot, since the
+    # given in. The trend with airmass is removed, as the TESS guidelines ask,
+    # and the legend says so. It also has the star's name in the field image
+    # and the scatter of its curve. No figure is left open in pyplot, since the
     # plot is redrawn many times while the stars are being chosen.
     photometry, tess_info, _ = _make_comparison_night()
 
     fig = plot_comparison_lightcurves(photometry, [12, 3], tess_info, offset=0.1)
 
     assert matplotlib.pyplot.get_fignums() == []
+    title = fig.axes[0].get_legend().get_title().get_text()
+    assert title == "Detrended with airmass"
     curves = fig.axes[0].get_lines()
     assert len(curves) == 2
     for i, (curve, star_id) in enumerate(zip(curves, [3, 12], strict=True)):

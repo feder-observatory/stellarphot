@@ -75,7 +75,8 @@ New Features
 + The notes form of the TESS report notebook now has help on each box and a
   dropdown for what was observed. [#837]
 + The TESS report notebook now plots the light curves of the comparison stars
-  you pick and saves the plot for the report. [#838]
+  you pick, detrended with airmass, and saves the plot for the report. [#838,
+  #839]
 + The comparison-star viewer's field views now draw north and east arrows, the
   full view shows the star labels, the zoomed view can draw the target's
   aperture, and ``show_source_list()`` loads an image with an existing source

@@ -27,7 +27,7 @@ from stellarphot import PhotometryData, SourceListData
 from stellarphot.io.tess import TOI, TessSubmission, tess_report_folder
 from stellarphot.photometry import CenterAndProfile
 from stellarphot.plotting import plot_comparison_lightcurves, seeing_plot
-from stellarphot.plotting.transit_plots import _scaled_flux
+from stellarphot.plotting.transit_plots import _detrended_flux
 from stellarphot.settings import PhotometryApertures
 
 __all__ = [
@@ -448,11 +448,11 @@ class TessReport:
         Returns
         -------
         float
-            Four times the largest scatter of the scaled light curves of the
-            stars, rounded up to a multiple of 0.01.
+            Four times the largest scatter of the light curves of the stars as
+            they are plotted, rounded up to a multiple of 0.01.
         """
         night = self._night()
-        scatter = max(np.std(_scaled_flux(night, star)) for star in star_ids)
+        scatter = max(np.std(_detrended_flux(night, star)) for star in star_ids)
         return float(np.ceil(400 * scatter) / 100)
 
     def plot_comparison_lightcurves(self, star_ids, offset):

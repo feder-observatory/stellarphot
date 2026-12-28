@@ -400,9 +400,13 @@ def plot_transit_lightcurve(
     plt.savefig(save_as, facecolor="w")
 
 
-def _scaled_flux(photometry, star_id):
-    """The relative flux of a star divided by its median."""
-    flux = np.asarray(photometry["relative_flux"][photometry["star_id"] == star_id])
+def _detrended_flux(photometry, star_id):
+    """Relative flux of a star, airmass-detrended and divided by its median."""
+    rows = photometry["star_id"] == star_id
+    flux = np.asarray(photometry["relative_flux"][rows])
+    airmass = np.asarray(photometry["airmass"][rows])
+    slope = np.polyfit(airmass, flux, 1)[0]
+    flux = flux - slope * (airmass - np.mean(airmass))
     return flux / np.median(flux)
 
 
@@ -413,8 +417,8 @@ def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
     ----------
 
     photometry : `stellarphot.PhotometryData`
-        The photometry of the night in one passband, with a ``relative_flux``
-        column.
+        The photometry of the night in one passband, with ``relative_flux``
+        and ``airmass`` columns.
 
     star_ids : iterable of int
         The ``star_id`` of each star to plot.
@@ -434,9 +438,12 @@ def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
 
     Notes
     -----
-    The relative flux of each star is divided by its median. The star with the
-    lowest number is at the bottom, and the legend is in the same order as the
-    light curves. The RMS in the legend is the scatter of the scaled flux.
+    Each star's relative flux has its trend with airmass removed, which is how
+    the TFOP SG1 guidelines ask for the light curves of comparison stars, and
+    is then divided by its median. The trend is the slope of a straight line
+    fit to the flux as a function of airmass. The star with the lowest number
+    is at the bottom, and the legend is in the same order as the light curves.
+    The RMS in the legend is the scatter of the detrended, scaled flux.
 
     The figure is not made with pyplot, so it does not have to be closed.
     """
@@ -446,7 +453,7 @@ def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
     fig = Figure(figsize=(11, 8), layout="constrained")
     ax = fig.add_subplot()
     for i, star_id in enumerate(sorted(star_ids)):
-        flux = _scaled_flux(photometry, star_id)
+        flux = _detrended_flux(photometry, star_id)
         times = photometry["bjd"][photometry["star_id"] == star_id]
         ax.plot(
             (times - 2400000 * u.day).jd,
@@ -466,6 +473,12 @@ def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
     ax.set_ylim(bottom, top)
 
     _label_plot(ax, photometry, tess_info)
-    ax.legend(reverse=True, loc="upper left", bbox_to_anchor=(1, 1), frameon=False)
+    ax.legend(
+        reverse=True,
+        loc="upper left",
+        bbox_to_anchor=(1, 1),
+        frameon=False,
+        title="Detrended with airmass",
+    )
     ax.grid()
     return fig

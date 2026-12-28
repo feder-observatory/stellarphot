@@ -6,6 +6,7 @@ import pytest
 from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
+from astropy.table import vstack
 from astropy.time import Time
 from astropy.wcs import WCS
 from matplotlib.figure import Figure
@@ -49,22 +50,41 @@ def labeled_photometry():
     return photometry
 
 
+def thirty_image_night(photometry):
+    """
+    Repeat the two images of the sample photometry to make a night of 30 images.
+
+    The images are 2 minutes apart and the airmass falls steadily from 1.5 to
+    1.2, as it does for a target that is rising.
+    """
+    n_stars = len(set(photometry["star_id"]))
+    night = vstack([photometry] * 15)
+    image = np.arange(len(night)) // n_stars
+    night["file"] = [f"image-{number:02d}.fit" for number in image]
+    for column in ("date-obs", "bjd"):
+        night[column] = night[column][0] + image * 2 * u.min
+    night["airmass"] = np.linspace(1.5, 1.2, 30)[image]
+    return night
+
+
 def photometry_with_seven_comparisons():
     """
-    The sample photometry with every star but the target used as a comparison.
+    A night of 30 images with every star but the target used as a comparison.
 
     The target has 1000 counts. Star 12 is closer to it in magnitude than star
     15 is, though farther from it in counts, and star 18 is much brighter. The
-    flux of star 6 is 0.9% above and below its median in the two images, and that
-    of the other stars is constant.
+    flux of star 6 is 0.9% above its median in half of the images and 0.9%
+    below it in the others, with no trend through the night. The flux of the
+    other stars is constant.
     """
-    photometry = labeled_photometry()
+    photometry = thirty_image_night(labeled_photometry())
     counts = {1: 1000, 2: 1000, 4: 1100, 6: 900, 9: 1200, 12: 1800, 15: 500, 18: 10000}
     for star, count in counts.items():
         rows = photometry["star_id"] == star
         photometry["aperture_net_cnts"][rows] = count * u.adu
         photometry["relative_flux"][rows] = count / 10000
-    photometry["relative_flux"][photometry["star_id"] == 6] = [0.09081, 0.08919]
+    star_6_flux = 0.09 * (1 + 0.009 * np.resize([1, -1, -1, 1], 30))
+    photometry["relative_flux"][photometry["star_id"] == 6] = star_6_flux
     photometry["used_as_comparison"] = photometry["star_id"] != 1
     return photometry
 
@@ -134,7 +154,7 @@ def write_inputs(photometry, folder):
     """
     Write the three files a report is made from and return their paths.
 
-    The image is the second one in the photometry.
+    The image is the last one in the photometry.
     """
     paths = (
         folder / IMAGE_NAME,
@@ -320,6 +340,22 @@ def test_default_comparison_stars_when_few_were_used(photometry, tmp_path):
     assert report.default_comparison_stars() == [6, 9, 12]
 
 
+def test_comparison_offset_is_of_the_detrended_light_curves(tmp_path):
+    # The starting offset has to keep apart the curves that are plotted, which
+    # have their trend with airmass removed. The 0.009 scatter of star 6 gives
+    # 0.04. A trend with airmass several times larger than that scatter, which
+    # would give 0.21 if it were left in, does not change the offset.
+    photometry = photometry_with_seven_comparisons()
+    report = TessReport.from_files(*write_inputs(photometry, tmp_path))
+    assert report.comparison_offset([6, 9]) == pytest.approx(0.04)
+
+    star_6 = report.photometry["star_id"] == 6
+    airmass = report.photometry["airmass"][star_6]
+    trend = 0.05 * (airmass - np.mean(airmass))
+    report.photometry["relative_flux"][star_6] += trend
+    assert report.comparison_offset([6, 9]) == pytest.approx(0.04)
+
+
 def test_comparison_stars_are_those_of_the_report_passband(photometry, tmp_path):
     # Star 4 is used as a comparison only in the other passband of the file, so
     # it is not one of the report's comparison stars.
@@ -333,8 +369,10 @@ def test_comparison_stars_are_those_of_the_report_passband(photometry, tmp_path)
 
 def test_plot_comparison_lightcurves(photometry, tmp_path):
     # The plot is of the stars and offset asked for, and has only the images in
-    # the passband of the report: here the second of the two images.
-    photometry["passband"][photometry["file"] == photometry["file"][-1]] = "B"
+    # the passband of the report: here the second half of the night.
+    photometry = thirty_image_night(photometry)
+    second_half = photometry["file"] >= "image-15.fit"
+    photometry["passband"][second_half] = "B"
     report = night_with_transit(photometry, tmp_path)
 
     axes = report.plot_comparison_lightcurves([6, 12], offset=0.1).gca()
@@ -342,8 +380,10 @@ def test_plot_comparison_lightcurves(photometry, tmp_path):
     assert "(B filter" in axes.get_title()
     curves = axes.get_lines()
     assert [curve.get_label()[:4] for curve in curves] == ["C6 (", "C12 "]
-    # Each star's one point is its own median.
-    np.testing.assert_allclose([c.get_ydata() for c in curves], [[1], [1.1]])
+    # Each star has its 15 images in B, scaled to a median of 1 and offset.
+    assert [len(curve.get_ydata()) for curve in curves] == [15, 15]
+    medians = [np.median(curve.get_ydata()) for curve in curves]
+    np.testing.assert_allclose(medians, [1, 1.1])
 
 
 def test_files(photometry, tmp_path):
@@ -424,14 +464,14 @@ def night_with_transit(photometry, folder):
     """
     Make a report of a night whose predicted transit is at BJD 2458353.75.
 
-    That is in the middle of the night and 10 periods after the epoch, so the
+    That is during the night and 10 periods after the epoch, so the
     predicted time is uncertain by 0.001 * sqrt(1 + 10**2) days, 14.47 minutes.
     Star 1, the target, has apertures of 10 and 12 pixels and widths of 6 and 8
-    pixels; the image has 0.5 arcsec pixels.
+    pixels in alternate images; the image has 0.5 arcsec pixels.
     """
     target = photometry["star_id"] == 1
-    photometry["aperture"][target] = [10, 12] * u.pixel
-    photometry["width"][target] = [6, 8] * u.pixel
+    photometry["aperture"][target] = np.resize([10, 12], target.sum()) * u.pixel
+    photometry["width"][target] = np.resize([6, 8], target.sum()) * u.pixel
     paths = write_inputs(photometry, folder)
     write_tic_info(star_coord(photometry), paths[1], epoch=2458353.75 - 30)
     return TessReport.from_files(*paths)
