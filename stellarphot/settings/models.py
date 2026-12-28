@@ -162,6 +162,16 @@ def _non_empty_string_validator(value):
 NonEmptyStr = Annotated[str, AfterValidator(_non_empty_string_validator)]
 
 
+def _blank_string_to_none(value):
+    # Optional codes entered in a GUI or read from a settings file may be
+    # blank (empty or whitespace only) rather than None. Normalize those to
+    # None so downstream code can rely on an ``is None`` check, and strip
+    # surrounding whitespace from codes that are present.
+    if value is None:
+        return None
+    return value.strip() or None
+
+
 def _extract_short_description(docstring: str) -> str:
     """
     Extract the first line of the docstring as a short description.
@@ -748,7 +758,9 @@ class Observatory(BaseModelWithTableRep):
         None
     )
     TESS_telescope_code: Annotated[
-        str | None, Field(description="Code for observatory used by TFOP SG01")
+        str | None,
+        AfterValidator(_blank_string_to_none),
+        Field(description="Code for observatory used by TFOP SG01"),
     ] = None
 
     @lazyproperty
