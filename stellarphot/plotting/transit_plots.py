@@ -236,6 +236,19 @@ def _mark_ingress_egress(ax, start, end, bottom, top):
         )
 
 
+def _add_error_bars(ax, points, errors):
+    """Draw error bars, in the color of the points, on points already plotted."""
+    ax.errorbar(
+        points.get_xdata(),
+        points.get_ydata(),
+        yerr=errors,
+        fmt="none",
+        ecolor=points.get_color(),
+        elinewidth=0.5,
+        alpha=0.5,
+    )
+
+
 def _label_plot(ax, photometry, tess_info):
     """Add the title and axis labels of a light curve plot for a TESS report."""
     first = photometry[0]
@@ -272,7 +285,8 @@ def plot_transit_lightcurve(
         The unbinned photometry of the night, with a ``normalized_flux`` column.
 
     mod : `stellarphot.transit_fitting.TransitModelFit`
-        The transit model, set up on the binned photometry.
+        The transit model, set up on the binned photometry. The error bars
+        of the binned points come from its ``weights``.
 
     tess_info : `stellarphot.io.TOI`
         The TESS information about the target.
@@ -306,6 +320,9 @@ def plot_transit_lightcurve(
     -----
     The RMS in the legend entry of the top row is the scatter of the
     unbinned points drawn in that row, as the TFOP SG1 guidelines ask.
+
+    Only the two rows of binned points have error bars, since the unbinned
+    points are too close together for bars to be read.
 
     Any missing folders in ``save_as`` are created.
 
@@ -352,7 +369,7 @@ def plot_transit_lightcurve(
         ms=4,
     )
 
-    plt.plot(
+    (red_row,) = plt.plot(
         mod.times,
         flux_full_detrend - row_spacing,
         ".",
@@ -362,7 +379,7 @@ def plot_transit_lightcurve(
         f"(bin size={bin_size})",
     )
 
-    plt.plot(
+    (green_row,) = plt.plot(
         mod.times,
         flux_full_detrend - 2 * row_spacing,
         ".",
@@ -378,6 +395,9 @@ def plot_transit_lightcurve(
         ms=4,
         label=_model_legend_label(mod.params),
     )
+    if mod.weights is not None:
+        for row in (red_row, green_row):
+            _add_error_bars(ax, row, 1 / mod.weights)
 
     plot_many_factors(photometry, shift, scale)
 
@@ -401,13 +421,17 @@ def plot_transit_lightcurve(
 
 
 def _detrended_flux(photometry, star_id):
-    """Relative flux of a star, airmass-detrended and divided by its median."""
+    """
+    Relative flux of a star, airmass-detrended and divided by its median, and
+    the error of the relative flux divided by the same median.
+    """
     rows = photometry["star_id"] == star_id
     flux = np.asarray(photometry["relative_flux"][rows])
+    error = np.asarray(photometry["relative_flux_error"][rows])
     airmass = np.asarray(photometry["airmass"][rows])
     slope = np.polyfit(airmass, flux, 1)[0]
     flux = flux - slope * (airmass - np.mean(airmass))
-    return flux / np.median(flux)
+    return flux / np.median(flux), error / np.median(flux)
 
 
 def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
@@ -417,8 +441,8 @@ def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
     ----------
 
     photometry : `stellarphot.PhotometryData`
-        The photometry of the night in one passband, with ``relative_flux``
-        and ``airmass`` columns.
+        The photometry of the night in one passband, with ``relative_flux``,
+        ``relative_flux_error`` and ``airmass`` columns.
 
     star_ids : iterable of int
         The ``star_id`` of each star to plot.
@@ -443,7 +467,8 @@ def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
     is then divided by its median. The trend is the slope of a straight line
     fit to the flux as a function of airmass. The star with the lowest number
     is at the bottom, and the legend is in the same order as the light curves.
-    The RMS in the legend is the scatter of the detrended, scaled flux.
+    The RMS in the legend is the scatter of the detrended, scaled flux. The
+    error bars are the errors of the relative flux, scaled like the flux.
 
     The figure is not made with pyplot, so it does not have to be closed.
     """
@@ -453,15 +478,16 @@ def plot_comparison_lightcurves(photometry, star_ids, tess_info, offset=0.05):
     fig = Figure(figsize=(11, 8), layout="constrained")
     ax = fig.add_subplot()
     for i, star_id in enumerate(sorted(star_ids)):
-        flux = _detrended_flux(photometry, star_id)
+        flux, error = _detrended_flux(photometry, star_id)
         times = photometry["bjd"][photometry["star_id"] == star_id]
-        ax.plot(
+        (points,) = ax.plot(
             (times - 2400000 * u.day).jd,
             flux + i * offset,
             ".",
             ms=4,
             label=f"C{star_id} (RMS={np.std(flux):.5f})",
         )
+        _add_error_bars(ax, points, error)
 
     # Read the range of the data before the dashed lines are added to it.
     lowest, highest = ax.dataLim.intervaly

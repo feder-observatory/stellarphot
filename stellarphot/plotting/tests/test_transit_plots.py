@@ -30,6 +30,9 @@ _DURATION = 0.06 * u.day
 _BIN_SIZE = 10 * u.min
 _NOISE = 0.01
 _DEPTH = 0.005
+# The error of each comparison star's flux, as a fraction of the flux. It
+# falls steadily through the night.
+_COMPARISON_ERROR = np.linspace(0.004, 0.002, _N_POINTS)
 # The name the plot of this night is saved under when no path is given.
 _DEFAULT_PLOT_NAME = "TIC123456789-01_2023-02-25_Paul-P-Feder-0.4m_rp_lightcurve.png"
 
@@ -138,6 +141,19 @@ def _model_legend(ax):
     return ax.get_lines()[3].get_label()
 
 
+def _assert_error_bars(ax, curves, errors):
+    # Each curve has its own set of bars, centered on its points and reaching
+    # one error above and below them.
+    for bars, points, error in zip(ax.containers, curves, errors, strict=True):
+        x, y = points.get_data()
+        np.testing.assert_allclose(
+            bars.lines[2][0].get_segments(),
+            np.stack([np.c_[x, y - error], np.c_[x, y + error]], axis=1),
+            rtol=0,
+            atol=1e-6,
+        )
+
+
 def test_blue_row_rms_is_scatter_of_plotted_points():
     # The RMS shown for the top row must describe the points drawn in it.
     ax, photometry, mod = _plot_night()
@@ -170,6 +186,16 @@ def test_rows_are_spaced_by_row_spacing(row_spacing):
     np.testing.assert_allclose(red.get_ydata(), detrended - spacing)
     np.testing.assert_allclose(green.get_ydata(), detrended - 2 * spacing)
     np.testing.assert_allclose(green_model.get_ydata(), detrended_model - 2 * spacing)
+
+
+def test_binned_rows_have_error_bars():
+    # The two rows of binned points have error bars, which are the errors the
+    # model was fit with. The unbinned top row has none: its points are too
+    # close together for bars to be read.
+    ax, _, mod = _plot_night()
+    _, red, green = ax.get_lines()[:3]
+
+    _assert_error_bars(ax, [red, green], [1 / mod.weights] * 2)
 
 
 @pytest.mark.parametrize(
@@ -227,7 +253,8 @@ def _make_comparison_night():
     # The test night with three stars, whose fluxes have different sizes and
     # scatters. The rows are grouped by star, with the times of each star
     # running backward. Each star's flux has a trend with airmass, and noise
-    # that repeats +, -, -, +, which has no trend with airmass of its own.
+    # that repeats +, -, -, +, which has no trend with airmass of its own. The
+    # error of each flux is _COMPARISON_ERROR times the size of the star's flux.
     photometry, _, tess_info, midpoint = _make_night()
     stars = []
     for star_id, level in [(12, 0.5), (3, 2.0), (7, 1.0)]:
@@ -236,6 +263,7 @@ def _make_comparison_night():
         noise = star_id / 1000 * np.resize([1, -1, -1, 1], _N_POINTS)
         trend = 0.2 * (star["airmass"] - np.mean(star["airmass"]))
         star["relative_flux"] = level * (1 + noise + trend)
+        star["relative_flux_error"] = level * _COMPARISON_ERROR[::-1]
         stars.append(star)
     return vstack(stars), tess_info, midpoint
 
@@ -265,6 +293,17 @@ def test_comparison_lightcurves_are_scaled_and_offset():
         assert curve.get_xdata().min() == pytest.approx(_START_BJD - 2400000)
 
 
+def test_comparison_lightcurves_have_error_bars():
+    # Each point has an error bar, which is the error of that image's relative
+    # flux scaled the same way as the flux.
+    photometry, tess_info, _ = _make_comparison_night()
+
+    fig = plot_comparison_lightcurves(photometry, [12, 3], tess_info, offset=0.1)
+
+    ax = fig.axes[0]
+    _assert_error_bars(ax, ax.get_lines(), [_COMPARISON_ERROR] * 2)
+
+
 def test_comparison_lightcurves_match_the_transit_plot():
     # The two plots go in the same report, so the title, the time axis and the
     # predicted ingress and egress must be the same in both.
@@ -276,7 +315,8 @@ def test_comparison_lightcurves_match_the_transit_plot():
     assert ax.get_title() == main_ax.get_title()
     assert ax.get_xlabel() == main_ax.get_xlabel()
     assert [t.get_text() for t in ax.texts] == [t.get_text() for t in main_ax.texts]
-    lines = [line.get_segments()[0][0, 0] for line in ax.collections]
+    # The dashed lines are drawn last, after the error bars.
+    lines = [line.get_segments()[0][0, 0] for line in ax.collections[-2:]]
     half = _DURATION.value / 2
     np.testing.assert_allclose(
         lines, midpoint.jd - 2400000 + np.array([-half, half]), rtol=0, atol=1e-6
