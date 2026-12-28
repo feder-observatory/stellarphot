@@ -74,6 +74,8 @@ New Features
 + The TIC info file now records the TOI number. [#836]
 + The notes form of the TESS report notebook now has help on each box and a
   dropdown for what was observed. [#837]
++ The notes form of the TESS report notebook now has a separate box for the
+  observatory, filled in from the photometry. [#843]
 + The TESS report notebook now plots the light curves of the comparison stars
   you pick, detrended with airmass, and saves the plot for the report. [#838,
   #839]
