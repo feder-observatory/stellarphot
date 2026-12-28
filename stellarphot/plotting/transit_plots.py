@@ -321,8 +321,7 @@ def plot_transit_lightcurve(
     unbinned points drawn in that row, as the TFOP SG1 guidelines ask.
 
     Only the two rows of binned points have error bars, since the unbinned
-    points are too close together for bars to be read. A model with no
-    ``weights`` has no errors to draw, so its plot has no error bars.
+    points are too close together for bars to be read.
 
     Any missing folders in ``save_as`` are created.
 
