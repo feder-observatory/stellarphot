@@ -7,7 +7,6 @@ widgets are in `stellarphot.gui.tess_report`.
 """
 
 import re
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,7 +16,6 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.table import QTable, Row
 from astropy.time import Time
-from astropy.utils.data import get_readable_fileobj
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
 from matplotlib.figure import Figure
@@ -209,7 +207,8 @@ class TessReport:
 
     def copy_image(self):
         """
-        Copy the image into the report folder, under its report name.
+        Write a compressed copy of the image in the report folder, under its
+        report name.
 
         Returns
         -------
@@ -218,20 +217,17 @@ class TessReport:
 
         Notes
         -----
-        The copy is the file as it is: the pixels are not turned north up as
-        they are in the field pictures. An image compressed with gzip or bzip2
-        is written uncompressed, because the report name ends in ``.fits``.
-        Nothing is done if the image is already that copy.
+        The copy has the pixels and the header of the image, not turned north
+        up like the field pictures. It is tile-compressed, as the ``fpack``
+        program does. Pixels that are decimal numbers are rounded to 1/16 of
+        the noise of the image, which makes a calibrated image about five
+        times smaller. Nothing is done if the image is already that copy.
         """
         path = self.folder / self.names.plate_solved_image
         if path.exists() and path.samefile(self.image_path):
             return path
         self.folder.mkdir(exist_ok=True)
-        with (
-            get_readable_fileobj(str(self.image_path), encoding="binary") as source,
-            open(path, "wb") as copy,
-        ):
-            shutil.copyfileobj(source, copy)
+        fits.CompImageHDU(self.data, self.header).writeto(path, overwrite=True)
         return path
 
     def _night(self):

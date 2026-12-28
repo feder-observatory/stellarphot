@@ -1,6 +1,3 @@
-import bz2
-import gzip
-
 import numpy as np
 import pytest
 from astropy import units as u
@@ -403,7 +400,7 @@ def test_files(photometry, tmp_path):
         "_seeing-profile.png": "This notebook",
         "_field.png": "This notebook",
         "_field-zoom.png": "This notebook",
-        "_WCS.fits": "This notebook",
+        "_WCS.fits.fz": "This notebook",
         "_notes.txt": "This notebook, step 7",
     }
     assert [path.name.removeprefix(report.names.base_name) for path, _, _ in files] == (
@@ -419,37 +416,38 @@ def test_files(photometry, tmp_path):
     ]
 
 
-@pytest.mark.parametrize(
-    "suffix,compress",
-    [
-        ("", None),
-        (".gz", gzip.compress),
-        (".bz2", bz2.compress),
-        # Compressed, but the name does not say so.
-        ("", gzip.compress),
-    ],
-)
-def test_copy_image(photometry, tmp_path, suffix, compress):
+def test_copy_image(photometry, tmp_path):
     # The report needs the plate-solved image itself, under its report name.
-    # The copy must be the chosen file exactly as it is (not turned north up
-    # like the field pictures), and a compressed image must end up as a plain
-    # FITS file, since the report name ends in .fits.
+    # That name ends in .fits.fz, so the copy must be a tile-compressed FITS
+    # file, much smaller than the image. Its pixels must be those of the
+    # chosen image (not turned north up like the field pictures), changed by
+    # no more than a small part of the noise, and its header, which holds the
+    # sky solution, must be kept.
     image_path, *others = write_inputs(photometry, tmp_path)
-    original = image_path.read_bytes()
-    if compress:
-        image_path = image_path.rename(image_path.with_name(IMAGE_NAME + suffix))
-        image_path.write_bytes(compress(original))
+    # Give the image a noisy sky and 4-byte pixels, as a calibrated image has.
+    # Read without memory mapping: a mapped array keeps the file open, and
+    # Windows will not replace an open file.
+    star, header = fits.getdata(image_path, header=True, memmap=False)
+    pixels = (star + fake_sky()).astype("float32")
+    fits.writeto(image_path, pixels, header, overwrite=True)
+    header = fits.getheader(image_path)
     report = TessReport.from_files(image_path, *others)
 
     copy = report.copy_image()
 
-    assert copy == report.folder / f"{report.names.base_name}_WCS.fits"
-    assert copy.read_bytes() == original
+    assert copy == report.folder / f"{report.names.base_name}_WCS.fits.fz"
+    with fits.open(copy) as hdus:
+        assert isinstance(hdus[1], fits.CompImageHDU)
+        # The noise of the sky is 10, so this is 5% of the noise.
+        np.testing.assert_allclose(hdus[1].data, pixels, atol=0.5)
+        for key, value in header.items():
+            assert hdus[1].header[key] == value
+    assert copy.stat().st_size < image_path.stat().st_size / 2
 
 
 def test_copy_image_when_the_copy_is_chosen(photometry, tmp_path):
     # On a later visit a student may choose the copy in the report folder as
-    # the image. Copying a file onto itself would empty it.
+    # the image. Writing it again would round its pixels a second time.
     paths = write_inputs(photometry, tmp_path)
     copy = TessReport.from_files(*paths).copy_image()
     original = copy.read_bytes()

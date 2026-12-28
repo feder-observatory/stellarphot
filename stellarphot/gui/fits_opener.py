@@ -77,8 +77,20 @@ class FitsOpener:
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", category=FITSFixedWarning)
             warnings.filterwarnings("ignore", category=fits.verify.VerifyWarning)
-            ccd = CCDData.read(self.path)
+            ccd = CCDData.read(self.path, hdu=self._image_hdu())
         return ccd
+
+    def _image_hdu(self):
+        """
+        The number of the HDU to read the image and its header from.
+
+        Notes
+        -----
+        A tile-compressed image (``.fits.fz``) is in the second HDU of its
+        file, after a first one with no pixels, and
+        `astropy.nddata.CCDData.read` does not look for it there.
+        """
+        return 1 if self.path.suffix == ".fz" else 0
 
     @property
     def path(self):
@@ -91,7 +103,7 @@ class FitsOpener:
         if not self._header or self._fc.selected != self._selected_cache:
             self._selected_cache = self._fc.selected
             try:
-                self._header = fits.getheader(self.path)
+                self._header = fits.getheader(self.path, self._image_hdu())
             except OSError:
                 return
 
@@ -111,10 +123,7 @@ class FitsOpener:
         image_widget : `astrowidgets.bqplot.ImageWidget`
             The widget into which to load the image.
         """
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=FITSFixedWarning)
-            warnings.filterwarnings("ignore", category=fits.verify.VerifyWarning)
-            image_widget.load_image(str(self.path))
+        image_widget.load_image(self.ccd)
 
     def set_file(self, file, directory=None):
         """
