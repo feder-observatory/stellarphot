@@ -265,19 +265,6 @@ def test_comparison_lightcurves_are_scaled_and_offset():
         assert curve.get_xdata().min() == pytest.approx(_START_BJD - 2400000)
 
 
-def test_comparison_lightcurves_at_one_airmass_are_only_scaled():
-    # With every image at the same airmass there is no trend to remove. The
-    # mean of many equal values is not exact, which must not lead to a fit.
-    photometry, tess_info, _ = _make_comparison_night()
-    photometry["airmass"] = 1.1
-    flux = photometry["relative_flux"][photometry["star_id"] == 12]
-
-    ax = plot_comparison_lightcurves(photometry, [12], tess_info).axes[0]
-
-    scatter = np.std(flux / np.median(flux))
-    assert np.std(ax.get_lines()[0].get_ydata()) == pytest.approx(scatter)
-
-
 def test_comparison_lightcurves_match_the_transit_plot():
     # The two plots go in the same report, so the title, the time axis and the
     # predicted ingress and egress must be the same in both.

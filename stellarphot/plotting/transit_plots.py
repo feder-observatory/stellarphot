@@ -405,10 +405,8 @@ def _detrended_flux(photometry, star_id):
     rows = photometry["star_id"] == star_id
     flux = np.asarray(photometry["relative_flux"][rows])
     airmass = np.asarray(photometry["airmass"][rows])
-    # With every image at the same airmass there is no trend to fit.
-    if np.ptp(airmass) > 0:
-        slope = np.polyfit(airmass, flux, 1)[0]
-        flux = flux - slope * (airmass - np.mean(airmass))
+    slope = np.polyfit(airmass, flux, 1)[0]
+    flux = flux - slope * (airmass - np.mean(airmass))
     return flux / np.median(flux)
 
 
