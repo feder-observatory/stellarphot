@@ -256,20 +256,23 @@ def test_observation_notes_form(notes_form):
     assert start["tc_error"] == "14.5"
     # The TOI number is in the TIC info file, so it is not typed below.
     assert start["toi_number"] == "5338.01"
+    # The observatory is the one saved with the photometry, so it is not typed
+    # below either; it goes after the observers and a slash.
+    assert start["observatory"] == "Feder Observatory"
     # Where the prediction came from is said beside its box.
     assert "TESS Transit Finder" in notes_form.ui.di_boxes["predicted_tc"].description
 
     # 0.01 days after the predicted time, which is uncertain by 14.5 minutes.
     type_in(
         notes_form,
-        observers="Ann Lee and Sam Roe/Feder",
+        observers="Ann Lee and Sam Roe",
         depth="18",
         measured_tc="2458353.76",
     )
     text = written_notes(notes_form)
     assert text == (
-        "Ann Lee and Sam Roe/Feder observed a full on 20180823 in SR and "
-        "detected a 14 min (0.97σ) late 18 ppt event using an uncontaminated "
+        "Ann Lee and Sam Roe/Feder Observatory observed a full on 20180823 in SR "
+        "and detected a 14 min (0.97σ) late 18 ppt event using an uncontaminated "
         '5.5" target aperture.\n'
         "\n"
         '1. Aperture radius = 5.5"\n'

@@ -600,6 +600,7 @@ def _article(text):
 def observation_notes(
     *,
     observers,
+    observatory,
     coverage,
     date,
     passband,
@@ -624,7 +625,10 @@ def observation_notes(
     Parameters
     ----------
     observers : str
-        The observers and the observatory, e.g. "Ann Lee and Sam Roe/Feder".
+        The names of the observers, e.g. "Ann Lee and Sam Roe".
+
+    observatory : str
+        The short name of the observatory, e.g. "Feder".
 
     coverage : str
         How much of the transit was observed: "full", "ingress" or "egress".
@@ -720,7 +724,8 @@ def observation_notes(
     else:
         target_aperture = f'an uncontaminated {aperture}" target aperture'
     lines = [
-        f"{_filled(observers, 'observers/observatory')} observed "
+        f"{_filled(observers, 'observers')}/"
+        f"{_filled(observatory, 'observatory')} observed "
         f"{_article(coverage)} {coverage} on {date} in {passband} and detected "
         f"{timing} {_filled(depth, 'depth')} ppt {_filled(event, 'event')} using "
         f"{target_aperture}.",

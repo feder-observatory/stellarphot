@@ -519,7 +519,8 @@ def test_email_subject(photometry, tmp_path):
 
 # What a student might put in the notes form, with made-up names.
 NOTES = dict(
-    observers="Ann Lee and Sam Roe/Feder",
+    observers="Ann Lee and Sam Roe",
+    observatory="Feder",
     coverage="full",
     date="20180823",
     passband="SR",
@@ -558,7 +559,8 @@ NOTES = dict(
         (dict(minutes="11"), "detected an 11 min (0.35σ) late 18"),
         # Anything left empty is marked, so that it is easy to find and fill in.
         (dict(minutes="", depth=""), "a [minutes] min ([sigma]σ) late [depth] ppt"),
-        (dict(observers=" "), "[observers/observatory] observed a full"),
+        (dict(observers=" "), "[observers]/Feder observed a full"),
+        (dict(observatory=""), "Ann Lee and Sam Roe/[observatory] observed a full"),
         (dict(coverage=" ", gapped=True), " observed a gapped [coverage] on "),
         (dict(measured_tc=""), "4. Measured Tc = [measured Tc]\n"),
         # Minutes that are not a number are kept, but have no sigma.
