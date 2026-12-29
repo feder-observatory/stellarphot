@@ -70,7 +70,7 @@ New Features
 + New notebook ``tess-report-files.ipynb`` makes the seeing profile, the two
   field images, a copy of the plate-solved image and the notes (the text of
   the report email) for a TESS report, and lists which of the nine report
-  files are still missing. [#797, #826, #833, #834]
+  files are still missing. [#797, #826, #833, #834, #844]
 + The TIC info file now records the TOI number. [#836]
 + The notes form of the TESS report notebook now has help on each box and a
   dropdown for what was observed. [#837]
