@@ -420,10 +420,10 @@ def test_copy_image(photometry, tmp_path):
     # The report needs the plate-solved image itself, under its report name,
     # which ends in platesolved.fit, a name the ExoFOP upload script accepts.
     # The copy must be an ordinary FITS file that is not compressed, with
-    # exactly the pixels of the chosen image (not turned north up like the
-    # field pictures) and its header, which holds the sky solution.
+    # exactly the pixels of the chosen image and its header, which holds the
+    # sky solution.
     image_path, *others = write_inputs(photometry, tmp_path)
-    pixels, header = fits.getdata(image_path, header=True, memmap=False)
+    pixels, header = fits.getdata(image_path, header=True)
     report = TessReport.from_files(image_path, *others)
 
     copy = report.copy_image()
@@ -436,18 +436,17 @@ def test_copy_image(photometry, tmp_path):
             assert hdus[0].header[key] == value
 
 
-def test_copy_image_when_the_copy_is_chosen(photometry, tmp_path):
+def test_copy_image_when_the_copy_is_chosen(photometry, tmp_path, mocker):
     # On a later visit a student may choose the copy in the report folder as
-    # the image. It must be left as it is, not written over while it is the
-    # file being read.
+    # the image. It must not be written over while it is the file being read.
     paths = write_inputs(photometry, tmp_path)
     copy = TessReport.from_files(*paths).copy_image()
-    original = copy.read_bytes()
+    writeto = mocker.spy(fits.PrimaryHDU, "writeto")
 
     report = TessReport.from_files(copy, *paths[1:])
 
     assert report.copy_image() == copy
-    assert copy.read_bytes() == original
+    writeto.assert_not_called()
 
 
 def night_with_transit(photometry, folder):

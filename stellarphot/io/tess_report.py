@@ -133,7 +133,9 @@ class TessReport:
         photometry_path = Path(photometry_path)
 
         try:
-            data, header = fits.getdata(image_path, header=True)
+            # Read without memory mapping: a mapped array keeps the file open,
+            # and Windows will not let an open file be replaced.
+            data, header = fits.getdata(image_path, header=True, memmap=False)
         except OSError as err:
             raise ReportProblem(
                 f"{image_path.name} could not be read as a FITS image ({err})."
