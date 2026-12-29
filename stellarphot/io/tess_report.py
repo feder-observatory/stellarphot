@@ -133,7 +133,9 @@ class TessReport:
         photometry_path = Path(photometry_path)
 
         try:
-            data, header = fits.getdata(image_path, header=True)
+            # Read without memory mapping: a mapped array keeps the file open,
+            # and Windows will not let an open file be replaced.
+            data, header = fits.getdata(image_path, header=True, memmap=False)
         except OSError as err:
             raise ReportProblem(
                 f"{image_path.name} could not be read as a FITS image ({err})."
@@ -207,8 +209,7 @@ class TessReport:
 
     def copy_image(self):
         """
-        Write a compressed copy of the image in the report folder, under its
-        report name.
+        Write a copy of the image in the report folder, under its report name.
 
         Returns
         -------
@@ -218,16 +219,15 @@ class TessReport:
         Notes
         -----
         The copy has the pixels and the header of the image, not turned north
-        up like the field pictures. It is tile-compressed, as the ``fpack``
-        program does. Pixels that are decimal numbers are rounded to 1/16 of
-        the noise of the image, which makes a calibrated image about five
-        times smaller. Nothing is done if the image is already that copy.
+        up like the field pictures. It is an ordinary FITS file that is not
+        compressed, even when the image is. Nothing is done if the image is
+        already that copy.
         """
         path = self.folder / self.names.plate_solved_image
         if path.exists() and path.samefile(self.image_path):
             return path
         self.folder.mkdir(exist_ok=True)
-        fits.CompImageHDU(self.data, self.header).writeto(path, overwrite=True)
+        fits.PrimaryHDU(self.data, self.header).writeto(path, overwrite=True)
         return path
 
     def _night(self):

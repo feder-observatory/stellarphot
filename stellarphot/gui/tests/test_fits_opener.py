@@ -21,10 +21,9 @@ def test_fits_opener_set_value():
 
 
 def test_fits_opener_reads_a_tile_compressed_image(tmp_path):
-    # A tile-compressed image (.fits.fz), such as the copy of the image in a
-    # TESS report folder, has its pixels and header in the second part of the
-    # file, after an empty first part. The opener must read both from there,
-    # and must be able to show the image.
+    # A tile-compressed image (.fits.fz) has its pixels and header in the
+    # second part of the file, after an empty first part. The opener must
+    # read both from there, and must be able to show the image.
     pixels = np.random.default_rng(1).normal(100, 10, size=(40, 50))
     header = fits.Header({"OBJECT": "wasp 10", "BUNIT": "adu"})
     fits.CompImageHDU(pixels, header).writeto(tmp_path / "image.fits.fz")

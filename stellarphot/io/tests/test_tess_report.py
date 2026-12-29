@@ -400,7 +400,7 @@ def test_files(photometry, tmp_path):
         "_seeing-profile.png": "This notebook",
         "_field.png": "This notebook",
         "_field-zoom.png": "This notebook",
-        "_WCS.fits.fz": "This notebook",
+        "_platesolved.fit": "This notebook",
         "_notes.txt": "This notebook, step 7",
     }
     assert [path.name.removeprefix(report.names.base_name) for path, _, _ in files] == (
@@ -417,45 +417,36 @@ def test_files(photometry, tmp_path):
 
 
 def test_copy_image(photometry, tmp_path):
-    # The report needs the plate-solved image itself, under its report name.
-    # That name ends in .fits.fz, so the copy must be a tile-compressed FITS
-    # file, much smaller than the image. Its pixels must be those of the
-    # chosen image (not turned north up like the field pictures), changed by
-    # no more than a small part of the noise, and its header, which holds the
-    # sky solution, must be kept.
+    # The report needs the plate-solved image itself, under its report name,
+    # which ends in platesolved.fit, a name the ExoFOP upload script accepts.
+    # The copy must be an ordinary FITS file that is not compressed, with
+    # exactly the pixels of the chosen image and its header, which holds the
+    # sky solution.
     image_path, *others = write_inputs(photometry, tmp_path)
-    # Give the image a noisy sky and 4-byte pixels, as a calibrated image has.
-    # Read without memory mapping: a mapped array keeps the file open, and
-    # Windows will not replace an open file.
-    star, header = fits.getdata(image_path, header=True, memmap=False)
-    pixels = (star + fake_sky()).astype("float32")
-    fits.writeto(image_path, pixels, header, overwrite=True)
-    header = fits.getheader(image_path)
+    pixels, header = fits.getdata(image_path, header=True)
     report = TessReport.from_files(image_path, *others)
 
     copy = report.copy_image()
 
-    assert copy == report.folder / f"{report.names.base_name}_WCS.fits.fz"
+    assert copy == report.folder / f"{report.names.base_name}_platesolved.fit"
     with fits.open(copy) as hdus:
-        assert isinstance(hdus[1], fits.CompImageHDU)
-        # The noise of the sky is 10, so this is 5% of the noise.
-        np.testing.assert_allclose(hdus[1].data, pixels, atol=0.5)
+        assert len(hdus) == 1
+        np.testing.assert_array_equal(hdus[0].data, pixels)
         for key, value in header.items():
-            assert hdus[1].header[key] == value
-    assert copy.stat().st_size < image_path.stat().st_size / 2
+            assert hdus[0].header[key] == value
 
 
-def test_copy_image_when_the_copy_is_chosen(photometry, tmp_path):
+def test_copy_image_when_the_copy_is_chosen(photometry, tmp_path, mocker):
     # On a later visit a student may choose the copy in the report folder as
-    # the image. Writing it again would round its pixels a second time.
+    # the image. It must not be written over while it is the file being read.
     paths = write_inputs(photometry, tmp_path)
     copy = TessReport.from_files(*paths).copy_image()
-    original = copy.read_bytes()
+    writeto = mocker.spy(fits.PrimaryHDU, "writeto")
 
     report = TessReport.from_files(copy, *paths[1:])
 
     assert report.copy_image() == copy
-    assert copy.read_bytes() == original
+    writeto.assert_not_called()
 
 
 def night_with_transit(photometry, folder):
