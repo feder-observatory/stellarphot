@@ -69,7 +69,7 @@ def test_field_images_shows_the_stars_of_the_source_list(field_images):
 
 
 def test_field_images_of_the_copy_of_the_image(tmp_path):
-    # On a later visit a student may choose the compressed copy of the image
+    # On a later visit a student may choose the copy of the image
     # in the report folder as the image. The field images must be drawn from
     # it just as they are from the image itself.
     paths = write_inputs(photometry_on_image(), tmp_path)

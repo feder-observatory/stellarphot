@@ -405,10 +405,10 @@ class TessSubmission:
     @property
     def plate_solved_image(self):
         """
-        The name of the plate-solved FITS image, which is tile-compressed,
-        e.g. "TIC123456789-01_20200101_SRO_Ic_WCS.fits.fz"
+        The name of the plate-solved FITS image,
+        e.g. "TIC123456789-01_20200101_SRO_Ic_platesolved.fit"
         """
-        return self.base_name + "_WCS.fits.fz"
+        return self.base_name + "_platesolved.fit"
 
     @property
     def notes(self):

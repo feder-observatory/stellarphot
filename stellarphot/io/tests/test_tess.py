@@ -104,7 +104,7 @@ def test_seeing_profile():
         ("aperture_locations", "_measurement_apertures.csv"),
         ("lightcurve", "_lightcurve.png"),
         ("compstar_lightcurves", "_compstar-lightcurves.png"),
-        ("plate_solved_image", "_WCS.fits.fz"),
+        ("plate_solved_image", "_platesolved.fit"),
         ("notes", "_notes.txt"),
     ],
 )
